@@ -120,8 +120,8 @@ static bool touch_gamepad_is_tap(const touch_gamepad_touch_frame_t *frame)
 
 static uint8_t touch_gamepad_upper_half_zone(const touch_gamepad_point_t *point, const touch_gamepad_board_preset_t *preset)
 {
-    const int16_t half_height = (int16_t)(preset->screen_height / 2U);
-    const int16_t row_height = (int16_t)(half_height / 2U);
+    const int16_t tap_height = touch_gamepad_tap_area_height(preset);
+    const int16_t row_height = (int16_t)(tap_height / 2);
     const int16_t column_width = (int16_t)(preset->screen_width / 2U);
     const uint8_t row = (point->y >= row_height) ? 1U : 0U;
     const uint8_t column = (point->x >= column_width) ? 1U : 0U;
@@ -132,10 +132,11 @@ static uint8_t touch_gamepad_upper_half_zone(const touch_gamepad_point_t *point,
 static bool touch_gamepad_all_points_in_upper_half(const touch_gamepad_touch_frame_t *frame,
                                                    const touch_gamepad_board_preset_t *preset)
 {
+    const int16_t tap_height = touch_gamepad_tap_area_height(preset);
     uint8_t index;
 
     for (index = 0; index < frame->finger_count; ++index) {
-        if (frame->start[index].y >= (int16_t)(preset->screen_height / 2U)) {
+        if (frame->start[index].y >= tap_height) {
             return false;
         }
     }
@@ -146,10 +147,11 @@ static bool touch_gamepad_all_points_in_upper_half(const touch_gamepad_touch_fra
 static bool touch_gamepad_all_points_in_lower_half(const touch_gamepad_touch_frame_t *frame,
                                                    const touch_gamepad_board_preset_t *preset)
 {
+    const int16_t tap_height = touch_gamepad_tap_area_height(preset);
     uint8_t index;
 
     for (index = 0; index < frame->finger_count; ++index) {
-        if (frame->start[index].y < (int16_t)(preset->screen_height / 2U)) {
+        if (frame->start[index].y < tap_height) {
             return false;
         }
     }
@@ -227,6 +229,13 @@ const touch_gamepad_board_preset_t *touch_gamepad_get_board_preset(void)
 const char *touch_gamepad_transport_name(touch_gamepad_transport_t transport_mode)
 {
     return (transport_mode == TOUCH_GAMEPAD_TRANSPORT_USB) ? "USB" : "BLE";
+}
+
+int16_t touch_gamepad_tap_area_height(const touch_gamepad_board_preset_t *preset)
+{
+    /* Tap zones occupy the top third of the screen; the joystick fills the
+     * remaining bottom two thirds. */
+    return (int16_t)(preset->screen_height / 3U);
 }
 
 const char *touch_gamepad_theme_name(touch_gamepad_theme_t theme)

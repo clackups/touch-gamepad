@@ -136,6 +136,13 @@ typedef struct {
 } touch_gamepad_mapping_snapshot_t;
 
 const touch_gamepad_board_preset_t *touch_gamepad_get_board_preset(void);
+
+/* Height in pixels of the tap-zone band at the top of the screen. The four tap
+ * zones occupy this band (the top third) and the analog joystick occupies the
+ * remaining bottom two thirds. Shared so gesture detection and the UI agree on
+ * the boundary. */
+int16_t touch_gamepad_tap_area_height(const touch_gamepad_board_preset_t *preset);
+
 const char *touch_gamepad_transport_name(touch_gamepad_transport_t transport_mode);
 const char *touch_gamepad_theme_name(touch_gamepad_theme_t theme);
 

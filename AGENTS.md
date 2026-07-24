@@ -29,14 +29,15 @@ emulate a BLE or USB gamepad.
 
 ## Implementation notes
 
-- Keep the upper half of the screen mapped to four tap zones. Touching a zone
+- Keep the top third of the screen mapped to four tap zones. Touching a zone
   presses its bound button and lifting the finger releases it (real-time hold),
-  and the zone lights up while held.
-- Keep the lower half of the screen mapped to a one-finger analog joystick: a
-  fixed central point, axes proportional to the finger's distance from the
-  center, and a drawn vector from the center to the touch point. The joystick
-  tracks a single finger (additional lower-half fingers are ignored). Re-center
-  on release.
+  and the zone lights up while held. Each zone shows its current assignments:
+  the one-finger button on the left and the two-finger button on the right.
+- Keep the bottom two thirds of the screen mapped to a one-finger analog
+  joystick: a fixed central point, axes proportional to the finger's distance
+  from the center, and a drawn vector from the center to the touch point. The
+  joystick tracks a single finger (additional lower-area fingers are ignored).
+  Re-center on release.
 - Preserve the menu unlock sequence: lower-left, upper-left, upper-right,
   lower-right.
 - Drive the menu with one-finger taps only: tapping a choice row's left or right
