@@ -46,8 +46,15 @@ typedef struct {
  * finger continuously, so the HID report mirrors the actual touch state instead
  * of firing only when the finger lifts.
  */
+/*
+ * zone_binding[] tracks which tap binding is currently held for each upper-half
+ * zone: -1 when no finger rests on it, 0 when a single finger holds the zone's
+ * one-finger button, and 1 when two or more fingers hold its two-finger button.
+ * Each zone owns two configurable buttons (tap_buttons[zone * 2 + binding]), so
+ * the count of fingers inside the zone selects which of the two is pressed.
+ */
 typedef struct {
-    bool zone_active[APP_TAP_ZONE_COUNT];
+    int8_t zone_binding[APP_TAP_ZONE_COUNT];
     bool joystick_active;
     int8_t axis_x;
     int8_t axis_y;
@@ -60,6 +67,22 @@ static touch_gamepad_menu_state_t s_menu;
 static touch_gamepad_gesture_state_t s_gesture_state;
 static app_live_state_t s_live;
 static const touch_gamepad_board_preset_t *s_preset;
+
+/* Reset the live gameplay state so no zone is considered held. */
+static void app_live_state_reset(void)
+{
+    memset(&s_live, 0, sizeof(s_live));
+    for (uint8_t zone = 0; zone < APP_TAP_ZONE_COUNT; ++zone) {
+        s_live.zone_binding[zone] = -1;
+    }
+}
+
+/* Gamepad button configured for a zone's one-finger (binding 0) or two-finger
+ * (binding 1) hold. */
+static uint8_t app_zone_button(uint8_t zone, int8_t binding)
+{
+    return s_config.tap_buttons[(zone * 2U) + (uint8_t)binding];
+}
 
 static int8_t app_scale_axis(int16_t delta, uint16_t span)
 {
@@ -99,9 +122,9 @@ static void app_gameplay_release_all(void)
     bool changed = false;
 
     for (uint8_t zone = 0; zone < APP_TAP_ZONE_COUNT; ++zone) {
-        if (s_live.zone_active[zone]) {
-            s_live.zone_active[zone] = false;
-            gamepad_backend_set_button(s_config.tap_buttons[zone * 2U], false);
+        if (s_live.zone_binding[zone] >= 0) {
+            gamepad_backend_set_button(app_zone_button(zone, s_live.zone_binding[zone]), false);
+            s_live.zone_binding[zone] = -1;
             ui_set_zone_active(zone, false);
             changed = true;
         }
@@ -119,9 +142,10 @@ static void app_gameplay_release_all(void)
 
 /*
  * Translate the current set of touch points into live button and joystick state
- * (menu closed only). Upper-half fingers press their zone's button; the first
- * lower-half finger drives the joystick with axes proportional to its distance
- * from the fixed central point.
+ * (menu closed only). Upper-half fingers press their zone's button; the number
+ * of fingers resting inside a zone selects the one-finger or two-finger binding
+ * for that zone. The first lower-half finger drives the joystick with axes
+ * proportional to its distance from the fixed central point.
  */
 static void app_gameplay_update(const touch_gamepad_point_t *points, uint8_t count)
 {
@@ -129,7 +153,7 @@ static void app_gameplay_update(const touch_gamepad_point_t *points, uint8_t cou
     const int16_t height = (int16_t)s_preset->screen_height;
     const int16_t half_height = (int16_t)(height / 2);
 
-    bool zone_now[APP_TAP_ZONE_COUNT] = { false, false, false, false };
+    uint8_t zone_fingers[APP_TAP_ZONE_COUNT] = { 0, 0, 0, 0 };
     bool have_joystick = false;
     touch_gamepad_point_t joystick = { 0, 0 };
 
@@ -137,7 +161,10 @@ static void app_gameplay_update(const touch_gamepad_point_t *points, uint8_t cou
         if (points[i].y < half_height) {
             const uint8_t row = (points[i].y >= (int16_t)(height / 4)) ? 1U : 0U;
             const uint8_t col = (points[i].x >= (int16_t)(width / 2)) ? 1U : 0U;
-            zone_now[(row * 2U) + col] = true;
+            const uint8_t zone = (uint8_t)((row * 2U) + col);
+            if (zone_fingers[zone] < 0xFFU) {
+                zone_fingers[zone]++;
+            }
         } else if (!have_joystick) {
             have_joystick = true;
             joystick = points[i];
@@ -147,10 +174,22 @@ static void app_gameplay_update(const touch_gamepad_point_t *points, uint8_t cou
     bool changed = false;
 
     for (uint8_t zone = 0; zone < APP_TAP_ZONE_COUNT; ++zone) {
-        if (zone_now[zone] != s_live.zone_active[zone]) {
-            s_live.zone_active[zone] = zone_now[zone];
-            gamepad_backend_set_button(s_config.tap_buttons[zone * 2U], zone_now[zone]);
-            ui_set_zone_active(zone, zone_now[zone]);
+        /* No finger: -1. One finger: binding 0. Two or more fingers: binding 1
+         * (the zone's two-finger button). */
+        const int8_t desired = (zone_fingers[zone] == 0U)
+                                   ? (int8_t)-1
+                                   : ((zone_fingers[zone] >= 2U) ? (int8_t)1 : (int8_t)0);
+        const int8_t current = s_live.zone_binding[zone];
+
+        if (desired != current) {
+            if (current >= 0) {
+                gamepad_backend_set_button(app_zone_button(zone, current), false);
+            }
+            if (desired >= 0) {
+                gamepad_backend_set_button(app_zone_button(zone, desired), true);
+            }
+            s_live.zone_binding[zone] = desired;
+            ui_set_zone_active(zone, desired >= 0);
             changed = true;
         }
     }
@@ -411,7 +450,7 @@ void app_main(void)
     ESP_ERROR_CHECK(touch_gamepad_config_load(&s_config));
     touch_gamepad_menu_init(&s_menu);
     memset(&s_gesture_state, 0, sizeof(s_gesture_state));
-    memset(&s_live, 0, sizeof(s_live));
+    app_live_state_reset();
 
     if (!s_preset->supports_usb && s_config.transport_mode == TOUCH_GAMEPAD_TRANSPORT_USB) {
         s_config.transport_mode = TOUCH_GAMEPAD_TRANSPORT_BLE;

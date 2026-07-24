@@ -270,7 +270,20 @@ static esp_err_t display_lvgl_init(void)
             .buff_dma = false,
             .buff_spiram = true,
             .swap_bytes = false,
-            .full_refresh = true,
+            /*
+             * Use LVGL direct mode instead of a full-screen refresh. With
+             * full_refresh the whole framebuffer is repainted and swapped on
+             * every update, so even a tiny change (a zone highlight or the
+             * joystick vector) flips both alternating RGB framebuffers in full
+             * and the picture visibly jerks/vibrates. In direct mode LVGL
+             * renders only the invalidated (dirty) areas straight into the
+             * active framebuffer, and esp_lvgl_port replays those areas onto the
+             * other framebuffer so both stay consistent for tear-free swaps.
+             * This keeps the refresh partial while preserving the anti-tearing
+             * double-buffer behaviour below.
+             */
+            .full_refresh = false,
+            .direct_mode = true,
         },
     };
     const lvgl_port_display_rgb_cfg_t rgb_cfg = {
