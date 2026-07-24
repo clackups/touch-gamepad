@@ -52,12 +52,20 @@ typedef struct {
  * one-finger button, and 1 when two or more fingers hold its two-finger button.
  * Each zone owns two configurable buttons (tap_buttons[zone * 2 + binding]), so
  * the count of fingers inside the zone selects which of the two is pressed.
+ *
+ * joystick_binding mirrors this for the lower-half joystick: -1 when idle, 0
+ * when one finger drives the one-finger slide axes, and 1 when two fingers drive
+ * the two-finger slide axes. show_dx/show_dy cache the vector last drawn on the
+ * UI so a stationary finger does not re-invalidate the joystick every poll.
  */
 typedef struct {
     int8_t zone_binding[APP_TAP_ZONE_COUNT];
+    int8_t joystick_binding;
     bool joystick_active;
     int8_t axis_x;
     int8_t axis_y;
+    int16_t show_dx;
+    int16_t show_dy;
 } app_live_state_t;
 
 static touch_gamepad_config_t s_config;
@@ -68,13 +76,16 @@ static touch_gamepad_gesture_state_t s_gesture_state;
 static app_live_state_t s_live;
 static const touch_gamepad_board_preset_t *s_preset;
 
-/* Reset the live gameplay state so no zone is considered held. */
+/* Reset the live gameplay state so no zone or the joystick is considered held. */
 static void app_live_state_reset(void)
 {
     memset(&s_live, 0, sizeof(s_live));
     for (uint8_t zone = 0; zone < APP_TAP_ZONE_COUNT; ++zone) {
         s_live.zone_binding[zone] = -1;
     }
+    s_live.joystick_binding = -1;
+    s_live.show_dx = INT16_MIN;
+    s_live.show_dy = INT16_MIN;
 }
 
 /* Gamepad button configured for a zone's one-finger (binding 0) or two-finger
@@ -82,6 +93,26 @@ static void app_live_state_reset(void)
 static uint8_t app_zone_button(uint8_t zone, int8_t binding)
 {
     return s_config.tap_buttons[(zone * 2U) + (uint8_t)binding];
+}
+
+/* Slide axis binding for a one-finger (binding 0) or two-finger (binding 1)
+ * joystick hold. */
+static const touch_gamepad_axis_binding_t *app_slide_binding(int8_t binding)
+{
+    return (binding == 1) ? &s_config.two_finger_slide : &s_config.one_finger_slide;
+}
+
+/* Zero the axes of a given slide binding on the backend. */
+static void app_slide_binding_center(int8_t binding)
+{
+    const touch_gamepad_axis_binding_t *axes = app_slide_binding(binding);
+
+    if (axes->axis_x >= 0) {
+        gamepad_backend_set_axis((uint8_t)axes->axis_x, 0);
+    }
+    if (axes->axis_y >= 0) {
+        gamepad_backend_set_axis((uint8_t)axes->axis_y, 0);
+    }
 }
 
 static int8_t app_scale_axis(int16_t delta, uint16_t span)
@@ -102,17 +133,17 @@ static int8_t app_scale_axis(int16_t delta, uint16_t span)
 /* Re-center the joystick axes and hide its indicator. */
 static void app_joystick_center(void)
 {
-    const touch_gamepad_axis_binding_t *binding = &s_config.one_finger_slide;
-
-    if (binding->axis_x >= 0) {
-        gamepad_backend_set_axis((uint8_t)binding->axis_x, 0);
+    if (s_live.joystick_binding >= 0) {
+        app_slide_binding_center(s_live.joystick_binding);
     }
-    if (binding->axis_y >= 0) {
-        gamepad_backend_set_axis((uint8_t)binding->axis_y, 0);
-    }
+    s_live.joystick_binding = -1;
     s_live.axis_x = 0;
     s_live.axis_y = 0;
     s_live.joystick_active = false;
+    /* Invalidate the cached vector so the next touch always redraws it, even if
+     * the finger lands at the same offset the joystick was last shown at. */
+    s_live.show_dx = INT16_MIN;
+    s_live.show_dy = INT16_MIN;
     ui_hide_joystick();
 }
 
@@ -144,8 +175,9 @@ static void app_gameplay_release_all(void)
  * Translate the current set of touch points into live button and joystick state
  * (menu closed only). Upper-half fingers press their zone's button; the number
  * of fingers resting inside a zone selects the one-finger or two-finger binding
- * for that zone. The first lower-half finger drives the joystick with axes
- * proportional to its distance from the fixed central point.
+ * for that zone. Lower-half fingers drive the joystick from the first finger's
+ * distance to the fixed central point, and the number of lower-half fingers
+ * selects the one-finger or two-finger slide axis binding.
  */
 static void app_gameplay_update(const touch_gamepad_point_t *points, uint8_t count)
 {
@@ -154,7 +186,7 @@ static void app_gameplay_update(const touch_gamepad_point_t *points, uint8_t cou
     const int16_t half_height = (int16_t)(height / 2);
 
     uint8_t zone_fingers[APP_TAP_ZONE_COUNT] = { 0, 0, 0, 0 };
-    bool have_joystick = false;
+    uint8_t lower_fingers = 0;
     touch_gamepad_point_t joystick = { 0, 0 };
 
     for (uint8_t i = 0; i < count; ++i) {
@@ -165,9 +197,13 @@ static void app_gameplay_update(const touch_gamepad_point_t *points, uint8_t cou
             if (zone_fingers[zone] < 0xFFU) {
                 zone_fingers[zone]++;
             }
-        } else if (!have_joystick) {
-            have_joystick = true;
-            joystick = points[i];
+        } else {
+            if (lower_fingers == 0U) {
+                joystick = points[i];
+            }
+            if (lower_fingers < 0xFFU) {
+                lower_fingers++;
+            }
         }
     }
 
@@ -194,16 +230,29 @@ static void app_gameplay_update(const touch_gamepad_point_t *points, uint8_t cou
         }
     }
 
-    if (have_joystick) {
+    if (lower_fingers > 0U) {
+        /* One finger drives the one-finger slide axes, two or more the
+         * two-finger slide axes. */
+        const int8_t desired = (lower_fingers >= 2U) ? (int8_t)1 : (int8_t)0;
         const int16_t center_x = (int16_t)(width / 2);
         const int16_t center_y = (int16_t)(half_height + (half_height / 2));
         const int16_t delta_x = (int16_t)(joystick.x - center_x);
         const int16_t delta_y = (int16_t)(joystick.y - center_y);
         const int8_t value_x = app_scale_axis(delta_x, s_preset->screen_width);
         const int8_t value_y = app_scale_axis(delta_y, (uint16_t)half_height);
-        const touch_gamepad_axis_binding_t *binding = &s_config.one_finger_slide;
+
+        if (desired != s_live.joystick_binding) {
+            /* Release the axes of the binding we are leaving so a switch between
+             * one- and two-finger slides does not leave the old axes deflected. */
+            if (s_live.joystick_binding >= 0) {
+                app_slide_binding_center(s_live.joystick_binding);
+            }
+            s_live.joystick_binding = desired;
+            s_live.joystick_active = false; /* force the axis update below */
+        }
 
         if (!s_live.joystick_active || (value_x != s_live.axis_x) || (value_y != s_live.axis_y)) {
+            const touch_gamepad_axis_binding_t *binding = app_slide_binding(desired);
             if (binding->axis_x >= 0) {
                 gamepad_backend_set_axis((uint8_t)binding->axis_x, value_x);
             }
@@ -215,7 +264,14 @@ static void app_gameplay_update(const touch_gamepad_point_t *points, uint8_t cou
             changed = true;
         }
         s_live.joystick_active = true;
-        ui_show_joystick(delta_x, delta_y);
+
+        /* Only redraw the joystick vector when it actually moves so a stationary
+         * finger does not re-invalidate the surface on every poll. */
+        if ((delta_x != s_live.show_dx) || (delta_y != s_live.show_dy)) {
+            s_live.show_dx = delta_x;
+            s_live.show_dy = delta_y;
+            ui_show_joystick(delta_x, delta_y);
+        }
     } else if (s_live.joystick_active) {
         app_joystick_center();
         changed = true;
