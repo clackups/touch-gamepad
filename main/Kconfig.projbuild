@@ -2,49 +2,33 @@ menu "Touch Gamepad"
 
 choice TOUCH_GAMEPAD_BOARD
     prompt "Board preset"
-    default TOUCH_GAMEPAD_BOARD_GUITION
+    default TOUCH_GAMEPAD_BOARD_GUITION4848S040
     help
         Select the target device preset.
 
-    config TOUCH_GAMEPAD_BOARD_GUITION
+    config TOUCH_GAMEPAD_BOARD_GUITION4848S040
         bool "Guition ESP32-S3-4848S040"
 
-    config TOUCH_GAMEPAD_BOARD_WAVESHARE
-        bool "Waveshare ESP32-S3-Touch-LCD-4"
-endchoice
-
-choice TOUCH_GAMEPAD_WAVESHARE_EXPANDER
-    prompt "Waveshare I/O expander"
-    depends on TOUCH_GAMEPAD_BOARD_WAVESHARE
-    default TOUCH_GAMEPAD_WAVESHARE_EXPANDER_CH32V003
-    help
-        Select the I2C I/O expander populated on the Waveshare board that gates
-        the ST7701 LCD reset, the GT911 touch reset and the backlight. Board
-        revisions ship with either the Waveshare CH32V003 (address 0x24, custom
-        firmware, has a PWM backlight register) or a Texas Instruments TCA9554
-        (address 0x20, standard register map, backlight driven as a plain output).
-        If the panel stays dark and both the expander and the GT911 time out on
-        the I2C bus with the CH32V003 selected, try the TCA9554 option.
-
-    config TOUCH_GAMEPAD_WAVESHARE_EXPANDER_CH32V003
-        bool "CH32V003 (0x24)"
-
-    config TOUCH_GAMEPAD_WAVESHARE_EXPANDER_TCA9554
-        bool "TCA9554 (0x20)"
+    config TOUCH_GAMEPAD_BOARD_WAVESHARE_35B
+        bool "Waveshare ESP32-S3-Touch-LCD-3.5B"
 endchoice
 
 config TOUCH_GAMEPAD_ENABLE_USB
     bool "Compile the USB HID gamepad backend"
-    default y if TOUCH_GAMEPAD_BOARD_WAVESHARE
+    default y if TOUCH_GAMEPAD_BOARD_WAVESHARE_35B
     default n
     help
         Enable the TinyUSB HID gamepad backend. Only boards that expose a USB
-        device port (Waveshare ESP32-S3-Touch-LCD-4) can act as a USB gamepad.
+        device port (Waveshare ESP32-S3-Touch-LCD-3.5B) can act as a USB gamepad.
         The Guition ESP32-S3-4848S040 has no exposed USB port and stays BLE only.
 
 config TOUCH_GAMEPAD_SCREEN_WIDTH
     int "Display width"
+    default 320 if TOUCH_GAMEPAD_BOARD_WAVESHARE_35B
     default 480
+    help
+        Logical display width in pixels. The Waveshare ESP32-S3-Touch-LCD-3.5B is
+        driven in portrait orientation (320x480).
 
 config TOUCH_GAMEPAD_SCREEN_HEIGHT
     int "Display height"
@@ -58,14 +42,14 @@ config TOUCH_GAMEPAD_CORNER_MARGIN
 
 choice TOUCH_GAMEPAD_DEFAULT_TRANSPORT
     prompt "Default transport"
-    default TOUCH_GAMEPAD_DEFAULT_TRANSPORT_BLE if TOUCH_GAMEPAD_BOARD_GUITION
-    default TOUCH_GAMEPAD_DEFAULT_TRANSPORT_USB if TOUCH_GAMEPAD_BOARD_WAVESHARE
+    default TOUCH_GAMEPAD_DEFAULT_TRANSPORT_BLE
 
     config TOUCH_GAMEPAD_DEFAULT_TRANSPORT_BLE
         bool "BLE"
 
     config TOUCH_GAMEPAD_DEFAULT_TRANSPORT_USB
         bool "USB"
+        depends on TOUCH_GAMEPAD_ENABLE_USB
 endchoice
 
 choice TOUCH_GAMEPAD_DEFAULT_THEME

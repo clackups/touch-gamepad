@@ -1,9 +1,15 @@
 /*
- * ST7701 480x480 RGB panel bring-up and LVGL port integration.
+ * Display bring-up and LVGL port integration.
  *
- * The ST7701 controller is initialized over a 3-wire SPI bus while pixel data
- * travels over the 16-bit RGB parallel bus. LVGL is driven through the
- * esp_lvgl_port helper which owns the flush task and tick source.
+ * Two panel families are supported, selected by the board preset:
+ *   - Guition ESP32-S3-4848S040: ST7701 480x480 RGB panel. The controller is
+ *     initialized over a 3-wire SPI bus while pixel data travels over the 16-bit
+ *     RGB parallel bus.
+ *   - Waveshare ESP32-S3-Touch-LCD-3.5B: AXS15231B 320x480 panel driven over a
+ *     quad SPI (QSPI) bus in portrait orientation.
+ *
+ * LVGL is driven through the esp_lvgl_port helper which owns the flush task and
+ * tick source.
  *
  * ASCII only. See AGENTS.md.
  */
@@ -11,27 +17,26 @@
 
 #include "driver/gpio.h"
 #include "esp_check.h"
-#include "esp_lcd_panel_io_additions.h"
 #include "esp_lcd_panel_ops.h"
-#include "esp_lcd_panel_rgb.h"
-#include "esp_lcd_st7701.h"
 #include "esp_log.h"
 #include "esp_lvgl_port.h"
 
 #include "boards.h"
 
+#if defined(CONFIG_TOUCH_GAMEPAD_BOARD_GUITION4848S040)
+#include "esp_lcd_panel_io_additions.h"
+#include "esp_lcd_panel_rgb.h"
+#include "esp_lcd_st7701.h"
+#elif defined(CONFIG_TOUCH_GAMEPAD_BOARD_WAVESHARE_35B)
+#include "driver/spi_master.h"
+#include "esp_lcd_axs15231b.h"
+#include "esp_lcd_panel_io.h"
+#endif
+
 static const char *TAG = "display";
 
-/*
- * Height (in scan lines) of the internal SRAM bounce buffer used by the RGB
- * panel. Without a bounce buffer the LCD DMA reads pixels straight from PSRAM
- * over the shared AHB bus; under heavy PSRAM traffic those reads stall and the
- * panel shows random colorful parallel lines instead of the framebuffer. A
- * small bounce buffer (a handful of lines) is copied from PSRAM in an ISR and
- * fed to the panel from fast internal RAM, which removes the artifacts. Ten
- * lines evenly divide the 480-line panel and fit comfortably in internal RAM.
- */
-#define BOARD_LCD_BOUNCE_BUFFER_LINES 10
+static esp_lcd_panel_handle_t s_panel = NULL;
+static lv_display_t *s_display = NULL;
 
 /*
  * Height (in scan lines) of each LVGL draw buffer. LVGL renders only the
@@ -43,8 +48,31 @@ static const char *TAG = "display";
  */
 #define BOARD_LCD_DRAW_BUFFER_LINES (BOARD_LCD_V_RES / 4)
 
-static esp_lcd_panel_handle_t s_panel = NULL;
-static lv_display_t *s_display = NULL;
+static esp_err_t display_backlight_on(void)
+{
+#if BOARD_LCD_BL_GPIO >= 0
+    const gpio_config_t bl_cfg = {
+        .mode = GPIO_MODE_OUTPUT,
+        .pin_bit_mask = 1ULL << BOARD_LCD_BL_GPIO,
+    };
+    ESP_RETURN_ON_ERROR(gpio_config(&bl_cfg), TAG, "backlight gpio");
+    ESP_RETURN_ON_ERROR(gpio_set_level(BOARD_LCD_BL_GPIO, BOARD_LCD_BL_ON_LEVEL), TAG, "backlight level");
+#endif
+    return ESP_OK;
+}
+
+#if defined(CONFIG_TOUCH_GAMEPAD_BOARD_GUITION4848S040)
+
+/*
+ * Height (in scan lines) of the internal SRAM bounce buffer used by the RGB
+ * panel. Without a bounce buffer the LCD DMA reads pixels straight from PSRAM
+ * over the shared AHB bus; under heavy PSRAM traffic those reads stall and the
+ * panel shows random colorful parallel lines instead of the framebuffer. A
+ * small bounce buffer (a handful of lines) is copied from PSRAM in an ISR and
+ * fed to the panel from fast internal RAM, which removes the artifacts. Ten
+ * lines evenly divide the 480-line panel and fit comfortably in internal RAM.
+ */
+#define BOARD_LCD_BOUNCE_BUFFER_LINES 10
 
 static const esp_lcd_rgb_timing_t s_panel_timing = {
     .pclk_hz = BOARD_LCD_PCLK_HZ,
@@ -59,7 +87,6 @@ static const esp_lcd_rgb_timing_t s_panel_timing = {
     .flags.pclk_active_neg = BOARD_LCD_PCLK_ACTIVE_NEG,
 };
 
-#if defined(CONFIG_TOUCH_GAMEPAD_BOARD_GUITION)
 /*
  * Vendor-specific ST7701 initialization sequence for the Guition
  * ESP32-S3-4848S040 panel (the "type9" sequence shared by the Espressif
@@ -114,76 +141,6 @@ static const st7701_lcd_init_cmd_t s_st7701_init_cmds[] = {
     { 0x11, NULL, 0, 120 },
     { 0x29, NULL, 0, 0 },
 };
-#define BOARD_HAS_ST7701_INIT_CMDS 1
-#elif defined(CONFIG_TOUCH_GAMEPAD_BOARD_WAVESHARE)
-/*
- * Vendor-specific ST7701 initialization sequence for the Waveshare
- * ESP32-S3-Touch-LCD-4 panel, transcribed from the official Waveshare
- * esp32_s3_touch_lcd_4 BSP lcd_init_cmds[]. It differs from the Guition variant
- * in several power/GIP registers (0xC2, 0xCD, 0xB1/0xB2 in bank 1) and sets the
- * pixel format explicitly (0x3A). Sleep-out (0x11) leads and display-on (0x29)
- * trails because auto_del_panel_io deletes the 3-wire SPI IO right after these
- * commands are sent, leaving no way to issue display-on later.
- */
-static const st7701_lcd_init_cmd_t s_st7701_init_cmds[] = {
-    { 0x11, NULL, 0, 120 },
-    { 0xFF, (uint8_t []){ 0x77, 0x01, 0x00, 0x00, 0x10 }, 5, 0 },
-    { 0xC0, (uint8_t []){ 0x3B, 0x00 }, 2, 0 },
-    { 0xC1, (uint8_t []){ 0x0D, 0x02 }, 2, 0 },
-    { 0xC2, (uint8_t []){ 0x21, 0x08 }, 2, 0 },
-    { 0xCD, (uint8_t []){ 0x08 }, 1, 0 },
-    { 0xB0, (uint8_t []){ 0x00, 0x11, 0x18, 0x0E, 0x11, 0x06, 0x07, 0x08,
-                          0x07, 0x22, 0x04, 0x12, 0x0F, 0xAA, 0x31, 0x18 }, 16, 0 },
-    { 0xB1, (uint8_t []){ 0x00, 0x11, 0x19, 0x0E, 0x12, 0x07, 0x08, 0x08,
-                          0x08, 0x22, 0x04, 0x11, 0x11, 0xA9, 0x32, 0x18 }, 16, 0 },
-    { 0xFF, (uint8_t []){ 0x77, 0x01, 0x00, 0x00, 0x11 }, 5, 0 },
-    { 0xB0, (uint8_t []){ 0x60 }, 1, 0 },
-    { 0xB1, (uint8_t []){ 0x30 }, 1, 0 },
-    { 0xB2, (uint8_t []){ 0x87 }, 1, 0 },
-    { 0xB3, (uint8_t []){ 0x80 }, 1, 0 },
-    { 0xB5, (uint8_t []){ 0x49 }, 1, 0 },
-    { 0xB7, (uint8_t []){ 0x85 }, 1, 0 },
-    { 0xB8, (uint8_t []){ 0x21 }, 1, 0 },
-    { 0xC1, (uint8_t []){ 0x78 }, 1, 0 },
-    { 0xC2, (uint8_t []){ 0x78 }, 1, 20 },
-    { 0xE0, (uint8_t []){ 0x00, 0x1B, 0x02 }, 3, 0 },
-    { 0xE1, (uint8_t []){ 0x08, 0xA0, 0x00, 0x00, 0x07, 0xA0, 0x00, 0x00,
-                          0x00, 0x44, 0x44 }, 11, 0 },
-    { 0xE2, (uint8_t []){ 0x11, 0x11, 0x44, 0x44, 0xED, 0xA0, 0x00, 0x00,
-                          0xEC, 0xA0, 0x00, 0x00 }, 12, 0 },
-    { 0xE3, (uint8_t []){ 0x00, 0x00, 0x11, 0x11 }, 4, 0 },
-    { 0xE4, (uint8_t []){ 0x44, 0x44 }, 2, 0 },
-    { 0xE5, (uint8_t []){ 0x0A, 0xE9, 0xD8, 0xA0, 0x0C, 0xEB, 0xD8, 0xA0,
-                          0x0E, 0xED, 0xD8, 0xA0, 0x10, 0xEF, 0xD8, 0xA0 }, 16, 0 },
-    { 0xE6, (uint8_t []){ 0x00, 0x00, 0x11, 0x11 }, 4, 0 },
-    { 0xE7, (uint8_t []){ 0x44, 0x44 }, 2, 0 },
-    { 0xE8, (uint8_t []){ 0x09, 0xE8, 0xD8, 0xA0, 0x0B, 0xEA, 0xD8, 0xA0,
-                          0x0D, 0xEC, 0xD8, 0xA0, 0x0F, 0xEE, 0xD8, 0xA0 }, 16, 0 },
-    { 0xEB, (uint8_t []){ 0x02, 0x00, 0xE4, 0xE4, 0x88, 0x00, 0x40 }, 7, 0 },
-    { 0xEC, (uint8_t []){ 0x3C, 0x00 }, 2, 0 },
-    { 0xED, (uint8_t []){ 0xAB, 0x89, 0x76, 0x54, 0x02, 0xFF, 0xFF, 0xFF,
-                          0xFF, 0xFF, 0xFF, 0x20, 0x45, 0x67, 0x98, 0xBA }, 16, 0 },
-    { 0xFF, (uint8_t []){ 0x77, 0x01, 0x00, 0x00, 0x00 }, 5, 0 },
-    { 0x36, (uint8_t []){ 0x00 }, 1, 0 },
-    { 0x3A, (uint8_t []){ 0x66 }, 1, 0 },
-    { 0x21, NULL, 0, 120 },
-    { 0x29, NULL, 0, 0 },
-};
-#define BOARD_HAS_ST7701_INIT_CMDS 1
-#endif
-
-static esp_err_t display_backlight_on(void)
-{
-#if BOARD_LCD_BL_GPIO >= 0
-    const gpio_config_t bl_cfg = {
-        .mode = GPIO_MODE_OUTPUT,
-        .pin_bit_mask = 1ULL << BOARD_LCD_BL_GPIO,
-    };
-    ESP_RETURN_ON_ERROR(gpio_config(&bl_cfg), TAG, "backlight gpio");
-    ESP_RETURN_ON_ERROR(gpio_set_level(BOARD_LCD_BL_GPIO, BOARD_LCD_BL_ON_LEVEL), TAG, "backlight level");
-#endif
-    return ESP_OK;
-}
 
 static esp_err_t display_panel_init(void)
 {
@@ -233,10 +190,8 @@ static esp_err_t display_panel_init(void)
 
     st7701_vendor_config_t vendor_config = {
         .rgb_config = &rgb_config,
-#ifdef BOARD_HAS_ST7701_INIT_CMDS
         .init_cmds = s_st7701_init_cmds,
         .init_cmds_size = sizeof(s_st7701_init_cmds) / sizeof(s_st7701_init_cmds[0]),
-#endif
         .flags = {
             .auto_del_panel_io = 1,
         },
@@ -320,6 +275,127 @@ static esp_err_t display_lvgl_init(void)
     s_display = lvgl_port_add_disp_rgb(&disp_cfg, &rgb_cfg);
     return (s_display != NULL) ? ESP_OK : ESP_FAIL;
 }
+
+#elif defined(CONFIG_TOUCH_GAMEPAD_BOARD_WAVESHARE_35B)
+
+/*
+ * Vendor-specific AXS15231B initialization sequence for the Waveshare
+ * ESP32-S3-Touch-LCD-3.5B panel, transcribed from the official Waveshare
+ * esp32-s3-touch-lcd-3.5b board support package. The final 0x2A/0x2B window
+ * commands address the panel as 320 columns by 480 rows, i.e. native portrait.
+ */
+static const axs15231b_lcd_init_cmd_t s_axs15231b_init_cmds[] = {
+    { 0xBB, (uint8_t []){ 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x5A, 0xA5 }, 8, 0 },
+    { 0xA0, (uint8_t []){ 0xC0, 0x10, 0x00, 0x02, 0x00, 0x00, 0x04, 0x3F, 0x20, 0x05, 0x3F, 0x3F, 0x00, 0x00, 0x00, 0x00, 0x00 }, 17, 0 },
+    { 0xA2, (uint8_t []){ 0x30, 0x3C, 0x24, 0x14, 0xD0, 0x20, 0xFF, 0xE0, 0x40, 0x19, 0x80, 0x80, 0x80, 0x20, 0xF9, 0x10, 0x02, 0xFF, 0xFF, 0xF0, 0x90, 0x01, 0x32, 0xA0, 0x91, 0xE0, 0x20, 0x7F, 0xFF, 0x00, 0x5A }, 31, 0 },
+    { 0xD0, (uint8_t []){ 0xE0, 0x40, 0x51, 0x24, 0x08, 0x05, 0x10, 0x01, 0x20, 0x15, 0x42, 0xC2, 0x22, 0x22, 0xAA, 0x03, 0x10, 0x12, 0x60, 0x14, 0x1E, 0x51, 0x15, 0x00, 0x8A, 0x20, 0x00, 0x03, 0x3A, 0x12 }, 30, 0 },
+    { 0xA3, (uint8_t []){ 0xA0, 0x06, 0xAA, 0x00, 0x08, 0x02, 0x0A, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x55, 0x55 }, 22, 0 },
+    { 0xC1, (uint8_t []){ 0x31, 0x04, 0x02, 0x02, 0x71, 0x05, 0x24, 0x55, 0x02, 0x00, 0x41, 0x00, 0x53, 0xFF, 0xFF, 0xFF, 0x4F, 0x52, 0x00, 0x4F, 0x52, 0x00, 0x45, 0x3B, 0x0B, 0x02, 0x0D, 0x00, 0xFF, 0x40 }, 30, 0 },
+    { 0xC3, (uint8_t []){ 0x00, 0x00, 0x00, 0x50, 0x03, 0x00, 0x00, 0x00, 0x01, 0x80, 0x01 }, 11, 0 },
+    { 0xC4, (uint8_t []){ 0x00, 0x24, 0x33, 0x80, 0x00, 0xEA, 0x64, 0x32, 0xC8, 0x64, 0xC8, 0x32, 0x90, 0x90, 0x11, 0x06, 0xDC, 0xFA, 0x00, 0x00, 0x80, 0xFE, 0x10, 0x10, 0x00, 0x0A, 0x0A, 0x44, 0x50 }, 29, 0 },
+    { 0xC5, (uint8_t []){ 0x18, 0x00, 0x00, 0x03, 0xFE, 0x3A, 0x4A, 0x20, 0x30, 0x10, 0x88, 0xDE, 0x0D, 0x08, 0x0F, 0x0F, 0x01, 0x3A, 0x4A, 0x20, 0x10, 0x10, 0x00 }, 23, 0 },
+    { 0xC6, (uint8_t []){ 0x05, 0x0A, 0x05, 0x0A, 0x00, 0xE0, 0x2E, 0x0B, 0x12, 0x22, 0x12, 0x22, 0x01, 0x03, 0x00, 0x3F, 0x6A, 0x18, 0xC8, 0x22 }, 20, 0 },
+    { 0xC7, (uint8_t []){ 0x50, 0x32, 0x28, 0x00, 0xA2, 0x80, 0x8F, 0x00, 0x80, 0xFF, 0x07, 0x11, 0x9C, 0x67, 0xFF, 0x24, 0x0C, 0x0D, 0x0E, 0x0F }, 20, 0 },
+    { 0xC9, (uint8_t []){ 0x33, 0x44, 0x44, 0x01 }, 4, 0 },
+    { 0xCF, (uint8_t []){ 0x2C, 0x1E, 0x88, 0x58, 0x13, 0x18, 0x56, 0x18, 0x1E, 0x68, 0x88, 0x00, 0x65, 0x09, 0x22, 0xC4, 0x0C, 0x77, 0x22, 0x44, 0xAA, 0x55, 0x08, 0x08, 0x12, 0xA0, 0x08 }, 27, 0 },
+    { 0xD5, (uint8_t []){ 0x40, 0x8E, 0x8D, 0x01, 0x35, 0x04, 0x92, 0x74, 0x04, 0x92, 0x74, 0x04, 0x08, 0x6A, 0x04, 0x46, 0x03, 0x03, 0x03, 0x03, 0x82, 0x01, 0x03, 0x00, 0xE0, 0x51, 0xA1, 0x00, 0x00, 0x00 }, 30, 0 },
+    { 0xD6, (uint8_t []){ 0x10, 0x32, 0x54, 0x76, 0x98, 0xBA, 0xDC, 0xFE, 0x93, 0x00, 0x01, 0x83, 0x07, 0x07, 0x00, 0x07, 0x07, 0x00, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x00, 0x84, 0x00, 0x20, 0x01, 0x00 }, 30, 0 },
+    { 0xD7, (uint8_t []){ 0x03, 0x01, 0x0B, 0x09, 0x0F, 0x0D, 0x1E, 0x1F, 0x18, 0x1D, 0x1F, 0x19, 0x40, 0x8E, 0x04, 0x00, 0x20, 0xA0, 0x1F }, 19, 0 },
+    { 0xD8, (uint8_t []){ 0x02, 0x00, 0x0A, 0x08, 0x0E, 0x0C, 0x1E, 0x1F, 0x18, 0x1D, 0x1F, 0x19 }, 12, 0 },
+    { 0xD9, (uint8_t []){ 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F }, 12, 0 },
+    { 0xDD, (uint8_t []){ 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F }, 12, 0 },
+    { 0xDF, (uint8_t []){ 0x44, 0x73, 0x4B, 0x69, 0x00, 0x0A, 0x02, 0x90 }, 8, 0 },
+    { 0xE0, (uint8_t []){ 0x3B, 0x28, 0x10, 0x16, 0x0C, 0x06, 0x11, 0x28, 0x5C, 0x21, 0x0D, 0x35, 0x13, 0x2C, 0x33, 0x28, 0x0D }, 17, 0 },
+    { 0xE1, (uint8_t []){ 0x37, 0x28, 0x10, 0x16, 0x0B, 0x06, 0x11, 0x28, 0x5C, 0x21, 0x0D, 0x35, 0x14, 0x2C, 0x33, 0x28, 0x0F }, 17, 0 },
+    { 0xE2, (uint8_t []){ 0x3B, 0x07, 0x12, 0x18, 0x0E, 0x0D, 0x17, 0x35, 0x44, 0x32, 0x0C, 0x14, 0x14, 0x36, 0x3A, 0x2F, 0x0D }, 17, 0 },
+    { 0xE3, (uint8_t []){ 0x37, 0x07, 0x12, 0x18, 0x0E, 0x0D, 0x17, 0x35, 0x44, 0x32, 0x0C, 0x14, 0x14, 0x36, 0x32, 0x2F, 0x0F }, 17, 0 },
+    { 0xE4, (uint8_t []){ 0x3B, 0x07, 0x12, 0x18, 0x0E, 0x0D, 0x17, 0x39, 0x44, 0x2E, 0x0C, 0x14, 0x14, 0x36, 0x3A, 0x2F, 0x0D }, 17, 0 },
+    { 0xE5, (uint8_t []){ 0x37, 0x07, 0x12, 0x18, 0x0E, 0x0D, 0x17, 0x39, 0x44, 0x2E, 0x0C, 0x14, 0x14, 0x36, 0x3A, 0x2F, 0x0F }, 17, 0 },
+    { 0xA4, (uint8_t []){ 0x85, 0x85, 0x95, 0x82, 0xAF, 0xAA, 0xAA, 0x80, 0x10, 0x30, 0x40, 0x40, 0x20, 0xFF, 0x60, 0x30 }, 16, 0 },
+    { 0xA4, (uint8_t []){ 0x85, 0x85, 0x95, 0x85 }, 4, 0 },
+    { 0xBB, (uint8_t []){ 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 }, 8, 0 },
+    { 0x13, (uint8_t []){ 0x00 }, 0, 0 },
+    { 0x11, (uint8_t []){ 0x00 }, 0, 120 },
+    { 0x2C, (uint8_t []){ 0x00, 0x00, 0x00, 0x00 }, 4, 0 },
+    { 0x2A, (uint8_t []){ 0x00, 0x00, 0x01, 0x3F }, 4, 0 },
+    { 0x2B, (uint8_t []){ 0x00, 0x00, 0x01, 0xDF }, 4, 0 },
+};
+
+/* Cached QSPI panel IO handle, used by the LVGL flush-done callback. */
+static esp_lcd_panel_io_handle_t s_panel_io = NULL;
+
+static esp_err_t display_panel_init(void)
+{
+    const spi_bus_config_t bus_config = AXS15231B_PANEL_BUS_QSPI_CONFIG(
+        BOARD_LCD_QSPI_CLK_GPIO,
+        BOARD_LCD_QSPI_D0_GPIO,
+        BOARD_LCD_QSPI_D1_GPIO,
+        BOARD_LCD_QSPI_D2_GPIO,
+        BOARD_LCD_QSPI_D3_GPIO,
+        BOARD_LCD_H_RES * BOARD_LCD_DRAW_BUFFER_LINES * sizeof(uint16_t));
+    ESP_RETURN_ON_ERROR(spi_bus_initialize(BOARD_LCD_QSPI_HOST, &bus_config, SPI_DMA_CH_AUTO), TAG, "qspi bus");
+
+    esp_lcd_panel_io_handle_t io_handle = NULL;
+    const esp_lcd_panel_io_spi_config_t io_config = AXS15231B_PANEL_IO_QSPI_CONFIG(BOARD_LCD_QSPI_CS_GPIO, NULL, NULL);
+    ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_spi(BOARD_LCD_QSPI_HOST, &io_config, &io_handle), TAG, "qspi io");
+
+    const axs15231b_vendor_config_t vendor_config = {
+        .init_cmds = s_axs15231b_init_cmds,
+        .init_cmds_size = sizeof(s_axs15231b_init_cmds) / sizeof(s_axs15231b_init_cmds[0]),
+        .flags = {
+            .use_qspi_interface = 1,
+        },
+    };
+    const esp_lcd_panel_dev_config_t panel_config = {
+        .reset_gpio_num = BOARD_LCD_RST_GPIO,
+        .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB,
+        .bits_per_pixel = BOARD_LCD_BITS_PER_PIXEL,
+        .vendor_config = (void *)&vendor_config,
+    };
+    ESP_RETURN_ON_ERROR(esp_lcd_new_panel_axs15231b(io_handle, &panel_config, &s_panel), TAG, "axs15231b panel");
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_reset(s_panel), TAG, "panel reset");
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_init(s_panel), TAG, "panel init");
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_invert_color(s_panel, false), TAG, "panel invert");
+    /* Native portrait: no axis swap or mirroring. */
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_swap_xy(s_panel, false), TAG, "panel swap");
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_mirror(s_panel, false, false), TAG, "panel mirror");
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_disp_on_off(s_panel, true), TAG, "panel on");
+
+    /* Cache the IO handle for the LVGL flush-done callback. */
+    s_panel_io = io_handle;
+    return ESP_OK;
+}
+
+static esp_err_t display_lvgl_init(void)
+{
+    const lvgl_port_cfg_t port_cfg = ESP_LVGL_PORT_INIT_CONFIG();
+    ESP_RETURN_ON_ERROR(lvgl_port_init(&port_cfg), TAG, "lvgl port");
+
+    const lvgl_port_display_cfg_t disp_cfg = {
+        .io_handle = s_panel_io,
+        .panel_handle = s_panel,
+        .buffer_size = BOARD_LCD_H_RES * BOARD_LCD_DRAW_BUFFER_LINES,
+        .double_buffer = true,
+        .hres = BOARD_LCD_H_RES,
+        .vres = BOARD_LCD_V_RES,
+        .monochrome = false,
+        .color_format = LV_COLOR_FORMAT_RGB565,
+        .flags = {
+            .buff_dma = false,
+            .buff_spiram = true,
+            /*
+             * The AXS15231B QSPI panel expects big-endian RGB565, while LVGL
+             * renders little-endian, so byte-swap each pixel on flush.
+             */
+            .swap_bytes = true,
+        },
+    };
+
+    s_display = lvgl_port_add_disp(&disp_cfg);
+    return (s_display != NULL) ? ESP_OK : ESP_FAIL;
+}
+
+#endif
 
 esp_err_t display_init(lv_display_t **out_display)
 {

@@ -3,7 +3,7 @@
  *
  * Boot sequence:
  *   1. Initialize NVS and load the persisted configuration.
- *   2. Bring up the display, LVGL UI and GT911 touch controller.
+ *   2. Bring up the display, LVGL UI and the touch controller.
  *   3. Start the selected gamepad transport (BLE, or USB on capable boards).
  *   4. Poll touch input, turn completed gestures into gamepad reports, and open
  *      or drive the configuration menu on the unlock sequence.

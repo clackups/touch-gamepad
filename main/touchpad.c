@@ -1,9 +1,13 @@
 /*
- * GT911 capacitive touch controller driver wrapper.
+ * Capacitive touch controller driver wrapper.
  *
- * Uses the new I2C master driver plus the esp_lcd_touch_gt911 component to read
- * up to two simultaneous touch points, which the gesture engine turns into taps
- * and slides.
+ * Two controllers are supported, selected by the board preset:
+ *   - Guition ESP32-S3-4848S040: GT911 (esp_lcd_touch_gt911).
+ *   - Waveshare ESP32-S3-Touch-LCD-3.5B: AXS15231B (esp_lcd_touch driver bundled
+ *     with esp_lcd_axs15231b).
+ *
+ * Both are read through the common esp_lcd_touch API into up to two simultaneous
+ * touch points, which the gesture engine turns into taps and slides.
  *
  * ASCII only. See AGENTS.md.
  */
@@ -12,11 +16,16 @@
 #include "driver/i2c_master.h"
 #include "esp_check.h"
 #include "esp_lcd_panel_io.h"
-#include "esp_lcd_touch_gt911.h"
 #include "esp_log.h"
 
 #include "boards.h"
 #include "waveshare_board.h"
+
+#if defined(CONFIG_TOUCH_GAMEPAD_BOARD_GUITION4848S040)
+#include "esp_lcd_touch_gt911.h"
+#elif defined(CONFIG_TOUCH_GAMEPAD_BOARD_WAVESHARE_35B)
+#include "esp_lcd_axs15231b.h"
+#endif
 
 static const char *TAG = "touchpad";
 
@@ -25,15 +34,14 @@ static const char *TAG = "touchpad";
 
 static esp_lcd_touch_handle_t s_touch = NULL;
 
-esp_err_t touchpad_init(void)
+static esp_err_t touchpad_get_bus(i2c_master_bus_handle_t *out_bus)
 {
     /*
-     * Reuse the shared I2C bus the Waveshare bring-up already created for the
-     * I/O expander (CH32V003 or TCA9554) when it is available. That bus lives on
-     * the same I2C port and pins as the GT911, so opening a second bus here would
-     * fail; it also carries the bit-bang recovery the expander bring-up
-     * performed. On boards without an expander (Guition) there is no shared bus,
-     * so create a dedicated one here.
+     * Reuse the shared I2C bus that the board bring-up already created for the
+     * on-board I2C peripherals (the AXP2101 PMIC and the TCA9554 expander on the
+     * Waveshare 3.5B) when it is available. That bus lives on the same I2C port
+     * and pins as the touch controller, so opening a second bus here would fail.
+     * On boards without such a bus (Guition) create a dedicated one here.
      */
     i2c_master_bus_handle_t bus_handle = waveshare_board_get_i2c_bus();
     if (bus_handle == NULL) {
@@ -47,6 +55,16 @@ esp_err_t touchpad_init(void)
         };
         ESP_RETURN_ON_ERROR(i2c_new_master_bus(&bus_config, &bus_handle), TAG, "i2c bus");
     }
+    *out_bus = bus_handle;
+    return ESP_OK;
+}
+
+#if defined(CONFIG_TOUCH_GAMEPAD_BOARD_GUITION4848S040)
+
+esp_err_t touchpad_init(void)
+{
+    i2c_master_bus_handle_t bus_handle = NULL;
+    ESP_RETURN_ON_ERROR(touchpad_get_bus(&bus_handle), TAG, "bus");
 
     esp_lcd_panel_io_handle_t io_handle = NULL;
     esp_lcd_panel_io_i2c_config_t io_config = ESP_LCD_TOUCH_IO_I2C_GT911_CONFIG();
@@ -84,6 +102,40 @@ esp_err_t touchpad_init(void)
     ESP_LOGI(TAG, "GT911 touch ready");
     return ESP_OK;
 }
+
+#elif defined(CONFIG_TOUCH_GAMEPAD_BOARD_WAVESHARE_35B)
+
+esp_err_t touchpad_init(void)
+{
+    i2c_master_bus_handle_t bus_handle = NULL;
+    ESP_RETURN_ON_ERROR(touchpad_get_bus(&bus_handle), TAG, "bus");
+
+    esp_lcd_panel_io_handle_t io_handle = NULL;
+    const esp_lcd_panel_io_i2c_config_t io_config = ESP_LCD_TOUCH_IO_I2C_AXS15231B_CONFIG_EX(TOUCHPAD_I2C_HZ);
+    ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_i2c(bus_handle, &io_config, &io_handle), TAG, "touch io");
+
+    const esp_lcd_touch_config_t touch_config = {
+        .x_max = BOARD_LCD_H_RES,
+        .y_max = BOARD_LCD_V_RES,
+        .rst_gpio_num = BOARD_TOUCH_RST_GPIO,
+        .int_gpio_num = BOARD_TOUCH_INT_GPIO,
+        .levels = {
+            .reset = 0,
+            .interrupt = 0,
+        },
+        .flags = {
+            .swap_xy = BOARD_TOUCH_SWAP_XY,
+            .mirror_x = BOARD_TOUCH_MIRROR_X,
+            .mirror_y = BOARD_TOUCH_MIRROR_Y,
+        },
+    };
+    ESP_RETURN_ON_ERROR(esp_lcd_touch_new_i2c_axs15231b(io_handle, &touch_config, &s_touch), TAG, "axs15231b");
+
+    ESP_LOGI(TAG, "AXS15231B touch ready");
+    return ESP_OK;
+}
+
+#endif
 
 uint8_t touchpad_read(touch_gamepad_point_t points[TOUCHPAD_MAX_POINTS])
 {

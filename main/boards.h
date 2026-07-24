@@ -1,10 +1,15 @@
 /*
  * Board hardware definitions for the supported ESP32-S3 touch panels.
  *
- * Both presets use a 480x480 ST7701 RGB panel and a GT911 capacitive touch
- * controller. The pin numbers below come from the vendor reference designs and
- * community projects linked in README.md. They are centralized here so a single
- * edit adapts the firmware to a wiring revision.
+ * The two presets use different display and touch controllers:
+ *   - Guition ESP32-S3-4848S040: 480x480 ST7701 RGB panel + GT911 I2C touch.
+ *   - Waveshare ESP32-S3-Touch-LCD-3.5B: 320x480 (portrait) AXS15231B QSPI panel
+ *     + AXS15231B I2C touch, with an AXP2101 PMIC and a TCA9554 I/O expander on
+ *     the shared touch I2C bus.
+ *
+ * The pin numbers below come from the vendor reference designs and community
+ * projects linked in README.md. They are centralized here so a single edit
+ * adapts the firmware to a wiring revision.
  *
  * ASCII only. See AGENTS.md.
  */
@@ -16,14 +21,14 @@
 extern "C" {
 #endif
 
-/* Shared panel geometry. Both boards are square 480x480 RGB panels. */
+#if defined(CONFIG_TOUCH_GAMEPAD_BOARD_GUITION4848S040)
+
+#define BOARD_NAME "Guition ESP32-S3-4848S040"
+
+/* 480x480 square RGB panel. */
 #define BOARD_LCD_H_RES 480
 #define BOARD_LCD_V_RES 480
 #define BOARD_LCD_BITS_PER_PIXEL 16
-
-#if defined(CONFIG_TOUCH_GAMEPAD_BOARD_GUITION)
-
-#define BOARD_NAME "Guition ESP32-S3-4848S040"
 
 /* Backlight control (active high). */
 #define BOARD_LCD_BL_GPIO 38
@@ -70,55 +75,66 @@ extern "C" {
 #define BOARD_TOUCH_INT_GPIO (-1)
 #define BOARD_TOUCH_RST_GPIO (-1)
 
-#elif defined(CONFIG_TOUCH_GAMEPAD_BOARD_WAVESHARE)
+#elif defined(CONFIG_TOUCH_GAMEPAD_BOARD_WAVESHARE_35B)
 
-#define BOARD_NAME "Waveshare ESP32-S3-Touch-LCD-4"
+#define BOARD_NAME "Waveshare ESP32-S3-Touch-LCD-3.5B"
 
 /*
- * The Waveshare ESP32-S3-Touch-LCD-4 routes the backlight, LCD reset and touch
- * reset through an on-board I2C I/O expander (a CH32V003 at 0x24 or a TCA9554 at
- * 0x20, selected in Kconfig) rather than through dedicated ESP32-S3 GPIOs, so
- * those lines are marked unused (-1) here and released by
- * waveshare_board_bringup() before the display and touch come up. All pins below
- * match the official Waveshare esp32_s3_touch_lcd_4 BSP.
+ * The Waveshare ESP32-S3-Touch-LCD-3.5B carries a 320x480 AXS15231B panel. The
+ * panel is addressed in its native portrait orientation (column range 320, row
+ * range 480), so the firmware runs it portrait: 320 wide by 480 tall.
  */
-#define BOARD_LCD_BL_GPIO (-1)
+#define BOARD_LCD_H_RES 320
+#define BOARD_LCD_V_RES 480
+#define BOARD_LCD_BITS_PER_PIXEL 16
+
+/*
+ * Backlight is a plain GPIO PWM/output on this board (active high); it is not
+ * gated behind the I/O expander. All pins below match the official Waveshare
+ * esp32-s3-touch-lcd-3.5b board support package.
+ */
+#define BOARD_LCD_BL_GPIO 6
 #define BOARD_LCD_BL_ON_LEVEL 1
 
-/* ST7701 3-wire SPI initialization bus (bit-banged by the ST7701 component). */
-#define BOARD_LCD_SPI_CS_GPIO 42
-#define BOARD_LCD_SPI_SCK_GPIO 2
-#define BOARD_LCD_SPI_SDA_GPIO 1
-
-/* RGB parallel control signals. */
-#define BOARD_LCD_DE_GPIO 40
-#define BOARD_LCD_VSYNC_GPIO 39
-#define BOARD_LCD_HSYNC_GPIO 38
-#define BOARD_LCD_PCLK_GPIO 41
-#define BOARD_LCD_DISP_GPIO (-1)
-
-/* RGB565 data lines in data_gpio_nums[] order: B0..B4, G0..G5, R0..R4. */
-#define BOARD_LCD_DATA_GPIOS { 5, 45, 48, 47, 21, 14, 13, 12, 11, 10, 9, 46, 3, 8, 18, 17 }
+/*
+ * AXS15231B QSPI display bus on SPI2_HOST. The controller is driven over a
+ * 4-data-line quad SPI interface; there is no separate D/C line (commands carry
+ * it in the 32-bit command phase) and the reset line is not wired to an
+ * ESP32-S3 GPIO (it is released by the PMIC / expander bring-up).
+ */
+#define BOARD_LCD_QSPI_HOST 2 /* SPI2_HOST */
+#define BOARD_LCD_QSPI_CS_GPIO 12
+#define BOARD_LCD_QSPI_CLK_GPIO 5
+#define BOARD_LCD_QSPI_D0_GPIO 1
+#define BOARD_LCD_QSPI_D1_GPIO 2
+#define BOARD_LCD_QSPI_D2_GPIO 3
+#define BOARD_LCD_QSPI_D3_GPIO 4
+#define BOARD_LCD_RST_GPIO (-1)
+#define BOARD_LCD_QSPI_PCLK_HZ (40 * 1000 * 1000)
 
 /*
- * RGB panel timing from the Waveshare BSP (ST7701 480x480 60Hz preset). As on
- * the Guition board the ST7701 latches on the rising PCLK edge, so
- * pclk_active_neg must be 0.
+ * AXS15231B capacitive touch controller shares the I2C bus with the AXP2101
+ * PMIC (0x34) and the TCA9554 I/O expander (0x20). The reset and interrupt lines
+ * are not wired to ESP32-S3 GPIOs.
  */
-#define BOARD_LCD_PCLK_HZ (16 * 1000 * 1000)
-#define BOARD_LCD_HSYNC_PULSE_WIDTH 10
-#define BOARD_LCD_HSYNC_BACK_PORCH 10
-#define BOARD_LCD_HSYNC_FRONT_PORCH 20
-#define BOARD_LCD_VSYNC_PULSE_WIDTH 10
-#define BOARD_LCD_VSYNC_BACK_PORCH 10
-#define BOARD_LCD_VSYNC_FRONT_PORCH 10
-#define BOARD_LCD_PCLK_ACTIVE_NEG 0
-
-/* GT911 touch controller on I2C (reset released via the CH32V003 expander). */
-#define BOARD_TOUCH_I2C_SDA_GPIO 15
+#define BOARD_TOUCH_I2C_SDA_GPIO 8
 #define BOARD_TOUCH_I2C_SCL_GPIO 7
 #define BOARD_TOUCH_INT_GPIO (-1)
 #define BOARD_TOUCH_RST_GPIO (-1)
+
+/*
+ * Touch-to-display orientation for portrait mode. The panel is used in its
+ * native portrait frame (no LVGL rotation), so the AXS15231B touch coordinates
+ * are mapped straight through. These may need adjusting on real hardware if the
+ * axes come out swapped or mirrored.
+ */
+#define BOARD_TOUCH_SWAP_XY 0
+#define BOARD_TOUCH_MIRROR_X 1
+#define BOARD_TOUCH_MIRROR_Y 1
+
+/* On-board I2C devices that gate power and reset for the display and touch. */
+#define BOARD_AXP2101_I2C_ADDR 0x34
+#define BOARD_TCA9554_I2C_ADDR 0x20
 
 #else
 #error "No touch-gamepad board preset selected in Kconfig"

@@ -1,5 +1,5 @@
 /*
- * GT911 capacitive touch input.
+ * Capacitive touch input (GT911 on Guition, AXS15231B on Waveshare 3.5B).
  *
  * ASCII only. See AGENTS.md.
  */
@@ -17,7 +17,7 @@ extern "C" {
 
 #define TOUCHPAD_MAX_POINTS 2
 
-/* Initialize the I2C bus and the GT911 controller. */
+/* Initialize the I2C bus and the touch controller. */
 esp_err_t touchpad_init(void);
 
 /*

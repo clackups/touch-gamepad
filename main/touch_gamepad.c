@@ -58,7 +58,7 @@ static const char *const s_button_labels[] = {
 
 #define TOUCH_GAMEPAD_BUTTON_LABEL_COUNT ((uint8_t)(sizeof(s_button_labels) / sizeof(s_button_labels[0])))
 
-#if CONFIG_TOUCH_GAMEPAD_BOARD_GUITION
+#if CONFIG_TOUCH_GAMEPAD_BOARD_GUITION4848S040
 static const touch_gamepad_board_preset_t s_guition_preset = {
     .board_name = "Guition ESP32-S3-4848S040",
     .supports_usb = false,
@@ -68,11 +68,11 @@ static const touch_gamepad_board_preset_t s_guition_preset = {
 };
 #else
 static const touch_gamepad_board_preset_t s_waveshare_preset = {
-    .board_name = "Waveshare ESP32-S3-Touch-LCD-4",
+    .board_name = "Waveshare ESP32-S3-Touch-LCD-3.5B",
     .supports_usb = true,
     .screen_width = CONFIG_TOUCH_GAMEPAD_SCREEN_WIDTH,
     .screen_height = CONFIG_TOUCH_GAMEPAD_SCREEN_HEIGHT,
-    .default_transport = TOUCH_GAMEPAD_TRANSPORT_USB,
+    .default_transport = TOUCH_GAMEPAD_TRANSPORT_BLE,
 };
 #endif
 
@@ -219,7 +219,7 @@ static void touch_gamepad_sanitize_config(touch_gamepad_config_t *config)
 
 const touch_gamepad_board_preset_t *touch_gamepad_get_board_preset(void)
 {
-#if CONFIG_TOUCH_GAMEPAD_BOARD_GUITION
+#if CONFIG_TOUCH_GAMEPAD_BOARD_GUITION4848S040
     return &s_guition_preset;
 #else
     return &s_waveshare_preset;
