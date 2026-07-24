@@ -1,11 +1,12 @@
 /*
  * LVGL user interface implementation.
  *
- * The screen mirrors the gesture model: the upper half shows four tap zones in
- * a 2x2 grid that light up while pressed, the lower half is an analog joystick
- * that draws a central point and a vector to the current touch point, and a
- * status line reports the transport and connection state. A modal overlay
- * renders the configuration menu.
+ * The screen mirrors the gesture model: the top third shows four tap zones in
+ * a 2x2 grid that light up while pressed and display their one-finger (left)
+ * and two-finger (right) button assignments, the bottom two thirds are an
+ * analog joystick that draws a central point and a vector to the current touch
+ * point, and a status line reports the transport and connection state. A modal
+ * overlay renders the configuration menu.
  *
  * Every public function locks the LVGL port before touching widgets so it is
  * safe to call from the application task.
@@ -34,7 +35,8 @@ typedef struct {
 static lv_obj_t *s_screen = NULL;
 static lv_obj_t *s_status_label = NULL;
 static lv_obj_t *s_zones[UI_TAP_ZONE_COUNT] = { NULL };
-static lv_obj_t *s_zone_labels[UI_TAP_ZONE_COUNT] = { NULL };
+static lv_obj_t *s_zone_labels_one[UI_TAP_ZONE_COUNT] = { NULL };
+static lv_obj_t *s_zone_labels_two[UI_TAP_ZONE_COUNT] = { NULL };
 static lv_obj_t *s_slide_area = NULL;
 static lv_obj_t *s_slide_marker = NULL;
 static lv_obj_t *s_slide_center = NULL;
@@ -91,7 +93,8 @@ static void ui_apply_theme_locked(void)
         lv_obj_set_style_bg_color(s_zones[i], s_colors.background, 0);
         lv_obj_set_style_bg_opa(s_zones[i], LV_OPA_COVER, 0);
         lv_obj_set_style_border_color(s_zones[i], s_colors.foreground, 0);
-        lv_obj_set_style_text_color(s_zone_labels[i], s_colors.foreground, 0);
+        lv_obj_set_style_text_color(s_zone_labels_one[i], s_colors.foreground, 0);
+        lv_obj_set_style_text_color(s_zone_labels_two[i], s_colors.foreground, 0);
     }
 
     lv_obj_set_style_bg_color(s_slide_area, s_colors.background, 0);
@@ -112,6 +115,18 @@ static void ui_apply_theme_locked(void)
     }
 }
 
+static void ui_set_zone_bindings_locked(const touch_gamepad_config_t *config)
+{
+    for (int i = 0; i < UI_TAP_ZONE_COUNT; ++i) {
+        /* Each zone owns two bindings: one-finger (tap_buttons[zone*2]) shown on
+         * the left, two-finger (tap_buttons[zone*2 + 1]) shown on the right. */
+        const uint8_t one = config->tap_buttons[(i * 2)];
+        const uint8_t two = config->tap_buttons[(i * 2) + 1];
+        lv_label_set_text(s_zone_labels_one[i], touch_gamepad_button_label(one));
+        lv_label_set_text(s_zone_labels_two[i], touch_gamepad_button_label(two));
+    }
+}
+
 esp_err_t ui_init(const touch_gamepad_config_t *config,
                   const touch_gamepad_board_preset_t *preset)
 {
@@ -127,9 +142,10 @@ esp_err_t ui_init(const touch_gamepad_config_t *config,
     lv_obj_clear_flag(s_screen, LV_OBJ_FLAG_SCROLLABLE);
 
     const int32_t width = preset->screen_width;
-    const int32_t half = preset->screen_height / 2;
+    const int32_t tap_height = touch_gamepad_tap_area_height(preset);
+    const int32_t joystick_height = preset->screen_height - tap_height;
     const int32_t cell_w = width / 2;
-    const int32_t cell_h = half / 2;
+    const int32_t cell_h = tap_height / 2;
 
     for (int i = 0; i < UI_TAP_ZONE_COUNT; ++i) {
         const int32_t row = i / 2;
@@ -142,24 +158,29 @@ esp_err_t ui_init(const touch_gamepad_config_t *config,
         lv_obj_set_style_radius(s_zones[i], 8, 0);
         lv_obj_clear_flag(s_zones[i], LV_OBJ_FLAG_SCROLLABLE);
 
-        s_zone_labels[i] = lv_label_create(s_zones[i]);
-        lv_label_set_text_fmt(s_zone_labels[i], "Zone %d", i + 1);
-        lv_obj_center(s_zone_labels[i]);
+        /* One-finger assignment on the left, two-finger on the right. */
+        s_zone_labels_one[i] = lv_label_create(s_zones[i]);
+        lv_obj_align(s_zone_labels_one[i], LV_ALIGN_LEFT_MID, 8, 0);
+
+        s_zone_labels_two[i] = lv_label_create(s_zones[i]);
+        lv_obj_align(s_zone_labels_two[i], LV_ALIGN_RIGHT_MID, -8, 0);
     }
+
+    ui_set_zone_bindings_locked(config);
 
     s_slide_area = lv_obj_create(s_screen);
     lv_obj_remove_style_all(s_slide_area);
-    lv_obj_set_size(s_slide_area, width - 4, half - 4);
-    lv_obj_set_pos(s_slide_area, 2, half + 2);
+    lv_obj_set_size(s_slide_area, width - 4, joystick_height - 4);
+    lv_obj_set_pos(s_slide_area, 2, tap_height + 2);
     lv_obj_set_style_border_width(s_slide_area, 2, 0);
     lv_obj_set_style_radius(s_slide_area, 8, 0);
     lv_obj_clear_flag(s_slide_area, LV_OBJ_FLAG_SCROLLABLE);
 
     /*
-     * The lower half acts as an analog joystick. Draw the vector from the fixed
-     * central point to the touch point first so the center dot and the moving
-     * marker render on top of it. The vector points array is stored statically
-     * because lv_line keeps a reference to it rather than copying.
+     * The bottom two thirds act as an analog joystick. Draw the vector from the
+     * fixed central point to the touch point first so the center dot and the
+     * moving marker render on top of it. The vector points array is stored
+     * statically because lv_line keeps a reference to it rather than copying.
      */
     s_slide_vector = lv_line_create(s_slide_area);
     lv_obj_set_style_line_width(s_slide_vector, 4, 0);
@@ -232,7 +253,15 @@ void ui_set_zone_active(uint8_t zone, bool active)
         return;
     }
     lv_obj_set_style_bg_color(s_zones[zone], active ? s_colors.accent : s_colors.background, 0);
-    lv_label_set_text_fmt(s_zone_labels[zone], "Zone %d%s", zone + 1, active ? "\nPRESS" : "");
+    display_unlock();
+}
+
+void ui_set_zone_bindings(const touch_gamepad_config_t *config)
+{
+    if (!display_lock(-1)) {
+        return;
+    }
+    ui_set_zone_bindings_locked(config);
     display_unlock();
 }
 

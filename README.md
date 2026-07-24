@@ -37,14 +37,16 @@ Reference material for the two boards:
 
 ## Gesture model
 
-- Upper half of the screen
+- Top third of the screen
   - Split into four tap zones arranged as two rows and two columns.
   - Touching a zone presses the gamepad button bound to that zone and lifting the
     finger releases it, so the button is held for exactly as long as the finger
     rests on the zone. The zone lights up while it is held.
-- Lower half of the screen
+  - Each zone shows its current assignments: the one-finger button on the left
+    and the two-finger button on the right.
+- Bottom two thirds of the screen
   - Acts as a one-finger analog joystick with a fixed central point. The joystick
-    tracks a single finger (any additional fingers on the lower half are
+    tracks a single finger (any additional fingers on the lower area are
     ignored). Sliding the finger away from the center drives a joystick axis pair
     whose values are proportional to the distance from the center, and the axes
     re-center when the finger lifts.
@@ -114,9 +116,10 @@ Mapping sub-menu rows:
 - `main/boards.h` centralizes the per-board display and touch pin assignments.
 - `main/display.c` brings up the ST7701 RGB panel and the LVGL port.
 - `main/touchpad.c` wraps the GT911 controller and returns up to two touch points.
-- `main/ui.c` builds the LVGL screen: the tap zones that light up while pressed,
-  the lower-half joystick surface with a central point and a live vector to the
-  touch point, a status line, and the menu / mapping overlays.
+- `main/ui.c` builds the LVGL screen: the tap zones that light up while pressed
+  and show their button assignments, the joystick surface with a central point
+  and a live vector to the touch point, a status line, and the menu / mapping
+  overlays.
 - `main/gamepad_hid.h` defines the shared HID report descriptor and report
   struct used by both transports.
 - `main/gamepad_backend.c` caches the logical gamepad state and dispatches it to

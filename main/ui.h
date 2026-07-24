@@ -36,13 +36,18 @@ void ui_set_screen_updates(bool enabled);
 /* Update the status line (active transport and host connection state). */
 void ui_set_status(touch_gamepad_transport_t transport, bool connected);
 
-/* Highlight (active=true) or clear (active=false) an upper-half tap zone (0..3)
- * so the button reflects the current press state of the finger on it. */
+/* Highlight (active=true) or clear (active=false) a tap zone (0..3) so the
+ * button reflects the current press state of the finger on it. */
 void ui_set_zone_active(uint8_t zone, bool active);
 
+/* Refresh the button-assignment labels drawn on each tap zone (one-finger
+ * action on the left, two-finger action on the right) from the given config.
+ * Call after the bindings change (e.g. on a menu save). */
+void ui_set_zone_bindings(const touch_gamepad_config_t *config);
+
 /*
- * Show the lower-half joystick: draw the vector from the fixed central point to
- * the current touch point. delta_x/delta_y are the touch offset from the center
+ * Show the joystick: draw the vector from the fixed central point to the
+ * current touch point. delta_x/delta_y are the touch offset from the center
  * in screen pixels. Positive x is right, positive y is down.
  */
 void ui_show_joystick(int16_t delta_x, int16_t delta_y);

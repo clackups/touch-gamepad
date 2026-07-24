@@ -53,10 +53,10 @@ typedef struct {
  * Each zone owns two configurable buttons (tap_buttons[zone * 2 + binding]), so
  * the count of fingers inside the zone selects which of the two is pressed.
  *
- * The lower-half joystick is one-finger only: it tracks the first finger resting
- * in the lower half and ignores any additional fingers. joystick_active is true
- * while a finger drives it. show_dx/show_dy cache the vector last drawn on the UI
- * so a stationary finger does not re-invalidate the joystick every poll.
+ * The joystick is one-finger only: it tracks the first finger resting in the
+ * lower joystick area and ignores any additional fingers. joystick_active is
+ * true while a finger drives it. show_dx/show_dy cache the vector last drawn on
+ * the UI so a stationary finger does not re-invalidate the joystick every poll.
  */
 typedef struct {
     int8_t zone_binding[APP_TAP_ZONE_COUNT];
@@ -169,33 +169,34 @@ static void app_gameplay_release_all(void)
 
 /*
  * Translate the current set of touch points into live button and joystick state
- * (menu closed only). Upper-half fingers press their zone's button; the number
- * of fingers resting inside a zone selects the one-finger or two-finger binding
- * for that zone. The lower-half joystick is one-finger only: it tracks the first
- * finger found in the lower half (any additional lower-half fingers are ignored)
- * and drives the joystick slide axes from that finger's distance to the fixed
- * central point.
+ * (menu closed only). Fingers in the top tap band press their zone's button; the
+ * number of fingers resting inside a zone selects the one-finger or two-finger
+ * binding for that zone. The joystick is one-finger only: it tracks the first
+ * finger found in the lower joystick area (any additional fingers there are
+ * ignored) and drives the joystick slide axes from that finger's distance to the
+ * fixed central point.
  */
 static void app_gameplay_update(const touch_gamepad_point_t *points, uint8_t count)
 {
     const int16_t width = (int16_t)s_preset->screen_width;
     const int16_t height = (int16_t)s_preset->screen_height;
-    const int16_t half_height = (int16_t)(height / 2);
+    const int16_t tap_height = touch_gamepad_tap_area_height(s_preset);
+    const int16_t joystick_height = (int16_t)(height - tap_height);
 
     uint8_t zone_fingers[APP_TAP_ZONE_COUNT] = { 0, 0, 0, 0 };
     bool joystick_touched = false;
     touch_gamepad_point_t joystick = { 0, 0 };
 
     for (uint8_t i = 0; i < count; ++i) {
-        if (points[i].y < half_height) {
-            const uint8_t row = (points[i].y >= (int16_t)(height / 4)) ? 1U : 0U;
+        if (points[i].y < tap_height) {
+            const uint8_t row = (points[i].y >= (int16_t)(tap_height / 2)) ? 1U : 0U;
             const uint8_t col = (points[i].x >= (int16_t)(width / 2)) ? 1U : 0U;
             const uint8_t zone = (uint8_t)((row * 2U) + col);
             if (zone_fingers[zone] < 0xFFU) {
                 zone_fingers[zone]++;
             }
         } else if (!joystick_touched) {
-            /* One-finger joystick: latch onto the first lower-half finger and
+            /* One-finger joystick: latch onto the first lower-area finger and
              * ignore any others. */
             joystick_touched = true;
             joystick = points[i];
@@ -227,11 +228,11 @@ static void app_gameplay_update(const touch_gamepad_point_t *points, uint8_t cou
 
     if (joystick_touched) {
         const int16_t center_x = (int16_t)(width / 2);
-        const int16_t center_y = (int16_t)(half_height + (half_height / 2));
+        const int16_t center_y = (int16_t)(tap_height + (joystick_height / 2));
         const int16_t delta_x = (int16_t)(joystick.x - center_x);
         const int16_t delta_y = (int16_t)(joystick.y - center_y);
         const int8_t value_x = app_scale_axis(delta_x, s_preset->screen_width);
-        const int8_t value_y = app_scale_axis(delta_y, (uint16_t)half_height);
+        const int8_t value_y = app_scale_axis(delta_y, (uint16_t)joystick_height);
 
         if (!s_live.joystick_active || (value_x != s_live.axis_x) || (value_y != s_live.axis_y)) {
             const touch_gamepad_axis_binding_t *binding = app_slide_binding();
@@ -293,6 +294,7 @@ static void app_menu_save(void)
 
     ui_set_theme(s_config.theme);
     ui_set_screen_updates(!s_config.disable_screen_updates);
+    ui_set_zone_bindings(&s_config);
     if (s_config.transport_mode != previous_transport) {
         app_switch_transport();
     }
