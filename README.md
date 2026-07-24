@@ -43,10 +43,11 @@ Reference material for the two boards:
     finger releases it, so the button is held for exactly as long as the finger
     rests on the zone. The zone lights up while it is held.
 - Lower half of the screen
-  - Acts as an analog joystick with a fixed central point. Sliding the finger
-    away from the center drives a joystick axis pair whose values are
-    proportional to the distance from the center, and the axes re-center when the
-    finger lifts.
+  - Acts as a one-finger analog joystick with a fixed central point. The joystick
+    tracks a single finger (any additional fingers on the lower half are
+    ignored). Sliding the finger away from the center drives a joystick axis pair
+    whose values are proportional to the distance from the center, and the axes
+    re-center when the finger lifts.
   - The screen draws the central point and a vector pointing from it to the
     current touch point.
 - Configuration menu unlock gesture
@@ -79,12 +80,17 @@ Main screen rows:
 2. Color theme
    - Rotates between blue-on-black and green-on-black. The change is previewed
      live and persisted on Save.
-3. Buttons and axes
+3. Screen updates
+   - Rotates between `on` and `off`. When set to `off`, the live gameplay screen
+     (tap-zone highlights, joystick vector and status line) stops being redrawn
+     so the picture stays static; gameplay and HID output are unaffected. The
+     configuration menu still renders so the setting can be turned back on.
+4. Buttons and axes
    - Opens the mapping sub-menu (see below).
-4. BLE pairing reset
+5. BLE pairing reset
    - Removes the current BLE bond and restarts advertising so a new host can
      pair. Only meaningful in BLE mode; the action runs immediately.
-5. Save / Cancel
+6. Save / Cancel
    - Save writes every edit to NVS and closes the menu. Cancel discards the
      edits and closes the menu.
 
@@ -92,8 +98,7 @@ Mapping sub-menu rows:
 
 - Eight `Zone N M-finger` choice rows, each rotating through the gamepad button
   bound to that tap (one- and two-finger taps edit separate bindings).
-- `1-finger slide` and `2-finger slide` choice rows, each rotating that slide's
-  joystick axis pair.
+- A `Joystick axes` choice row that rotates the joystick's axis pair.
 - Save returns to the main menu keeping the mapping edits; Cancel returns to the
   main menu discarding the mapping edits made in the sub-menu.
 
@@ -161,9 +166,9 @@ a reboot:
 
 - selected transport mode
 - selected color theme
+- screen updates enabled or disabled
 - eight tap-to-button bindings
-- one-finger slide axis pair
-- two-finger slide axis pair
+- joystick slide axis pair
 
 ## ASCII-only rule
 

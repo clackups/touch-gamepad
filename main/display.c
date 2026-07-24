@@ -271,7 +271,17 @@ static esp_err_t display_lvgl_init(void)
     const lvgl_port_display_cfg_t disp_cfg = {
         .panel_handle = s_panel,
         .buffer_size = BOARD_LCD_H_RES * BOARD_LCD_DRAW_BUFFER_LINES,
-        .double_buffer = true,
+        /*
+         * A single draw buffer is enough. For an RGB panel in partial mode the
+         * esp_lvgl_port flush is a synchronous copy of the dirty rectangle into
+         * the panel's framebuffer (it calls lv_disp_flush_ready() immediately),
+         * so there is no asynchronous DMA transfer for a second buffer to overlap
+         * with. A second draw buffer would only double the PSRAM traffic and
+         * compete with the RGB panel's bounce-buffer DMA, which is exactly the
+         * contention that produces the whole-frame disturbance we are trying to
+         * avoid.
+         */
+        .double_buffer = false,
         .hres = BOARD_LCD_H_RES,
         .vres = BOARD_LCD_V_RES,
         .monochrome = false,

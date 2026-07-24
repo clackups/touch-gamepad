@@ -82,8 +82,8 @@ typedef struct {
     touch_gamepad_transport_t transport_mode;
     touch_gamepad_theme_t theme;
     uint8_t tap_buttons[TOUCH_GAMEPAD_TAP_BINDING_COUNT];
-    touch_gamepad_axis_binding_t one_finger_slide;
-    touch_gamepad_axis_binding_t two_finger_slide;
+    touch_gamepad_axis_binding_t joystick_slide;
+    bool disable_screen_updates;
     bool repair_requested;
 } touch_gamepad_config_t;
 
@@ -132,8 +132,7 @@ typedef struct {
 
 typedef struct {
     touch_gamepad_tap_binding_t tap_bindings[TOUCH_GAMEPAD_TAP_BINDING_COUNT];
-    touch_gamepad_axis_binding_t one_finger_slide;
-    touch_gamepad_axis_binding_t two_finger_slide;
+    touch_gamepad_axis_binding_t joystick_slide;
 } touch_gamepad_mapping_snapshot_t;
 
 const touch_gamepad_board_preset_t *touch_gamepad_get_board_preset(void);
@@ -182,7 +181,6 @@ esp_err_t touch_gamepad_set_tap_binding(touch_gamepad_config_t *config,
                                         uint8_t binding_index,
                                         uint8_t button);
 esp_err_t touch_gamepad_set_slide_binding(touch_gamepad_config_t *config,
-                                          uint8_t finger_count,
                                           int8_t axis_x,
                                           int8_t axis_y);
 void touch_gamepad_log_configuration(const touch_gamepad_config_t *config);

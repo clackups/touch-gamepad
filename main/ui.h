@@ -24,6 +24,15 @@ esp_err_t ui_init(const touch_gamepad_config_t *config,
 /* Apply a color theme to every widget. */
 void ui_set_theme(touch_gamepad_theme_t theme);
 
+/*
+ * Enable or disable live gameplay screen updates. When disabled, the tap zone
+ * highlights, joystick vector and status line stop being redrawn so the picture
+ * stays static (gameplay/HID output is unaffected). The configuration menu is
+ * always rendered regardless of this setting so it can be reopened to re-enable
+ * updates.
+ */
+void ui_set_screen_updates(bool enabled);
+
 /* Update the status line (active transport and host connection state). */
 void ui_set_status(touch_gamepad_transport_t transport, bool connected);
 

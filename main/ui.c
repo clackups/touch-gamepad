@@ -47,6 +47,13 @@ static lv_obj_t *s_menu_list = NULL;
 static lv_obj_t *s_menu_rows[TOUCH_GAMEPAD_MENU_MAX_ROWS] = { NULL };
 static uint8_t s_menu_row_count = 0;
 
+/*
+ * When false, live gameplay updates (tap zone highlights, joystick vector and
+ * status line) are suppressed so the picture stays static. The menu overlay is
+ * rendered regardless so this can be toggled back on.
+ */
+static bool s_updates_enabled = true;
+
 /* Height in pixels of a single menu row. Roughly twice the previous single-line
  * item height so each row is a comfortable one-finger touch target. */
 #define UI_MENU_ROW_HEIGHT 48
@@ -194,8 +201,16 @@ void ui_set_theme(touch_gamepad_theme_t theme)
     display_unlock();
 }
 
+void ui_set_screen_updates(bool enabled)
+{
+    s_updates_enabled = enabled;
+}
+
 void ui_set_status(touch_gamepad_transport_t transport, bool connected)
 {
+    if (!s_updates_enabled) {
+        return;
+    }
     if (!display_lock(-1)) {
         return;
     }
@@ -210,6 +225,9 @@ void ui_set_zone_active(uint8_t zone, bool active)
     if (zone >= UI_TAP_ZONE_COUNT) {
         return;
     }
+    if (!s_updates_enabled) {
+        return;
+    }
     if (!display_lock(-1)) {
         return;
     }
@@ -220,6 +238,9 @@ void ui_set_zone_active(uint8_t zone, bool active)
 
 void ui_show_joystick(int16_t delta_x, int16_t delta_y)
 {
+    if (!s_updates_enabled) {
+        return;
+    }
     if (!display_lock(-1)) {
         return;
     }
@@ -259,6 +280,9 @@ void ui_show_joystick(int16_t delta_x, int16_t delta_y)
 
 void ui_hide_joystick(void)
 {
+    if (!s_updates_enabled) {
+        return;
+    }
     if (!display_lock(-1)) {
         return;
     }
