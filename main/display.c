@@ -28,14 +28,19 @@
 #include "esp_lcd_panel_rgb.h"
 #include "esp_lcd_st7701.h"
 #elif defined(CONFIG_TOUCH_GAMEPAD_BOARD_WAVESHARE_35B)
+#include <string.h>
+
 #include "driver/spi_master.h"
-#include "esp_lcd_axs15231b.h"
-#include "esp_lcd_panel_io.h"
+#include "esp_heap_caps.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #endif
 
 static const char *TAG = "display";
 
+#if defined(CONFIG_TOUCH_GAMEPAD_BOARD_GUITION4848S040)
 static esp_lcd_panel_handle_t s_panel = NULL;
+#endif
 static lv_display_t *s_display = NULL;
 
 /*
@@ -279,13 +284,142 @@ static esp_err_t display_lvgl_init(void)
 #elif defined(CONFIG_TOUCH_GAMEPAD_BOARD_WAVESHARE_35B)
 
 /*
- * Vendor-specific AXS15231B initialization sequence for the Waveshare
- * ESP32-S3-Touch-LCD-3.5B panel, transcribed from the official Waveshare
- * esp32-s3-touch-lcd-3.5b board support package. The final 0x2A/0x2B window
- * commands address the panel as 320 columns by 480 rows, i.e. native portrait.
+ * Raw-QSPI AXS15231B backend for the Waveshare ESP32-S3-Touch-LCD-3.5B panel.
+ *
+ * The managed esp_lcd_axs15231b component leaves this panel black at boot: its
+ * draw path emits one esp_lcd transaction per chunk, which pulses CS between
+ * chunks. The AXS15231B's QSPI memory-write protocol instead requires CS held
+ * LOW across the whole pixel burst -- the controller resets its implicit
+ * column/page pointer on every CS rising edge, so only the first chunk would
+ * land at the RAMWR origin and the rest is dropped. This backend therefore
+ * drives the QSPI bus directly and toggles CS by hand:
+ *   - Vendor / DCS writes: 8-bit cmd 0x02 + 24-bit addr 0x00 <reg> 0x00, both
+ *     phases on all four data lines (MULTILINE); optional parameters on one line.
+ *   - Pixel writes: 8-bit cmd 0x32 + 24-bit addr 0x00 <operand> 0x00, data in
+ *     QIO mode. operand 0x2C (RAMWR) anchors the write pointer at the CASET
+ *     origin for the first chunk; 0x3C (RAMWRC) continues from the current
+ *     pointer for the rest of the same CS-low burst.
+ * The approach is ported from the hardware-verified driver in
+ * Smart-Inclusive-Keyboard/esp32s3_smart_keyboard.
  */
-static const axs15231b_lcd_init_cmd_t s_axs15231b_init_cmds[] = {
-    { 0xBB, (uint8_t []){ 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x5A, 0xA5 }, 8, 0 },
+
+#define AXS_SPI_HOST ((spi_host_device_t)BOARD_LCD_QSPI_HOST)
+
+/* QSPI command preamble for vendor / DCS writes (sent on all four lines). */
+#define AXS_CMD_PREAMBLE 0x02
+/* QSPI preamble byte for pixel ("memory write") bursts. */
+#define AXS_DATA_PREAMBLE_BYTE 0x32
+#define AXS_QSPI_MEMWR_RAMWR 0x2C  /* anchor pointer at CASET origin */
+#define AXS_QSPI_MEMWR_RAMWRC 0x3C /* continue from current pointer  */
+
+static spi_device_handle_t s_spi = NULL;
+/* Per-row DMA scratch (internal RAM): one panel row, big-endian RGB565. */
+static uint8_t *s_row_buf = NULL;
+
+static inline void axs_cs_low(void)
+{
+    gpio_set_level(BOARD_LCD_QSPI_CS_GPIO, 0);
+}
+
+static inline void axs_cs_high(void)
+{
+    gpio_set_level(BOARD_LCD_QSPI_CS_GPIO, 1);
+}
+
+/*
+ * Send a vendor / DCS command with optional parameter bytes inside one CS-low
+ * pulse. The cmd (0x02) and 24-bit address (0x00 <cmd> 0x00) phases must be sent
+ * MULTILINE or the AXS15231B silently drops the frame; parameters go single-line.
+ */
+static void axs_send_cmd(uint8_t cmd, const uint8_t *params, size_t n_params)
+{
+    axs_cs_low();
+
+    spi_transaction_ext_t tx = { 0 };
+    tx.base.flags = SPI_TRANS_MULTILINE_CMD | SPI_TRANS_MULTILINE_ADDR;
+    tx.base.cmd = AXS_CMD_PREAMBLE;
+    tx.base.addr = ((uint32_t)cmd) << 8;
+    if (n_params > 0) {
+        tx.base.length = n_params * 8;
+        tx.base.tx_buffer = params;
+    }
+    ESP_ERROR_CHECK(spi_device_polling_transmit(s_spi, (spi_transaction_t *)&tx));
+
+    axs_cs_high();
+}
+
+/*
+ * First chunk of a pixel-write burst: carries the QSPI memory-write preamble
+ * (cmd 0x32, addr 0x00 <operand> 0x00) with the data phase in 4-line mode. The
+ * caller drives CS LOW before this call and keeps it LOW until the last chunk.
+ */
+static void axs_send_pixels_first(uint8_t operand, const uint8_t *data, size_t n_bytes)
+{
+    spi_transaction_ext_t tx = { 0 };
+    tx.base.flags = SPI_TRANS_MODE_QIO;
+    tx.base.cmd = AXS_DATA_PREAMBLE_BYTE;
+    tx.base.addr = ((uint32_t)operand) << 8;
+    tx.base.length = n_bytes * 8;
+    tx.base.tx_buffer = data;
+    ESP_ERROR_CHECK(spi_device_polling_transmit(s_spi, (spi_transaction_t *)&tx));
+}
+
+/*
+ * Continuation chunk of a pixel-write burst: no cmd / addr / dummy phases (the
+ * VARIABLE_* flags with the matching _bits = 0 suppress the device-default 8-bit
+ * cmd and 24-bit addr), so the panel keeps streaming from the current pointer.
+ */
+static void axs_send_pixels_cont(const uint8_t *data, size_t n_bytes)
+{
+    spi_transaction_ext_t tx = { 0 };
+    tx.base.flags = SPI_TRANS_MODE_QIO | SPI_TRANS_VARIABLE_CMD |
+                    SPI_TRANS_VARIABLE_ADDR | SPI_TRANS_VARIABLE_DUMMY;
+    tx.command_bits = 0;
+    tx.address_bits = 0;
+    tx.dummy_bits = 0;
+    tx.base.length = n_bytes * 8;
+    tx.base.tx_buffer = data;
+    ESP_ERROR_CHECK(spi_device_polling_transmit(s_spi, (spi_transaction_t *)&tx));
+}
+
+/* CASET (column address set). RASET (0x2B) is intentionally not sent: the
+ * AXS15231B silently ignores it over QSPI and the row pointer is tracked
+ * implicitly, so every flush streams the full panel starting at row 0. */
+static void axs_set_caset(int x0, int x1)
+{
+    uint8_t caset[] = {
+        (uint8_t)((x0 >> 8) & 0xFF), (uint8_t)(x0 & 0xFF),
+        (uint8_t)((x1 >> 8) & 0xFF), (uint8_t)(x1 & 0xFF),
+    };
+    axs_send_cmd(0x2A, caset, sizeof(caset));
+}
+
+/*
+ * One vendor-init step. Compound-literal parameter arrays used in the static
+ * table below have static storage duration, so the pointers stay valid.
+ */
+typedef struct {
+    uint8_t cmd;
+    const uint8_t *data;
+    uint8_t len;
+    uint16_t delay_ms;
+} axs_init_cmd_t;
+
+/*
+ * Vendor initialization sequence, transcribed from the hardware-verified
+ * driver. SWRESET (0x01) restores POR defaults; SLPOUT (0x11) is issued before
+ * any vendor-register writes so the analog rails power up and the writes latch;
+ * 0xBB with the 0x5A 0xA5 magic unlocks the write-protected vendor window (and a
+ * trailing zero-key 0xBB re-locks it). MADCTL (0x36) stays 0x00 -- the MV bit is
+ * unreliable on this silicon, and the board runs native portrait so no software
+ * rotation is needed. COLMOD is deliberately omitted (0xA0 already sets RGB565
+ * QSPI). The sequence ends with DISPON (0x29) and a dummy RAMWR that primes the
+ * write pointer.
+ */
+static const axs_init_cmd_t s_axs15231b_init_cmds[] = {
+    { 0x01, NULL, 0, 120 },
+    { 0x11, NULL, 0, 120 },
+    { 0xBB, (const uint8_t []){ 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x5A, 0xA5 }, 8, 0 },
     { 0xA0, (uint8_t []){ 0xC0, 0x10, 0x00, 0x02, 0x00, 0x00, 0x04, 0x3F, 0x20, 0x05, 0x3F, 0x3F, 0x00, 0x00, 0x00, 0x00, 0x00 }, 17, 0 },
     { 0xA2, (uint8_t []){ 0x30, 0x3C, 0x24, 0x14, 0xD0, 0x20, 0xFF, 0xE0, 0x40, 0x19, 0x80, 0x80, 0x80, 0x20, 0xF9, 0x10, 0x02, 0xFF, 0xFF, 0xF0, 0x90, 0x01, 0x32, 0xA0, 0x91, 0xE0, 0x20, 0x7F, 0xFF, 0x00, 0x5A }, 31, 0 },
     { 0xD0, (uint8_t []){ 0xE0, 0x40, 0x51, 0x24, 0x08, 0x05, 0x10, 0x01, 0x20, 0x15, 0x42, 0xC2, 0x22, 0x22, 0xAA, 0x03, 0x10, 0x12, 0x60, 0x14, 0x1E, 0x51, 0x15, 0x00, 0x8A, 0x20, 0x00, 0x03, 0x3A, 0x12 }, 30, 0 },
@@ -313,57 +447,134 @@ static const axs15231b_lcd_init_cmd_t s_axs15231b_init_cmds[] = {
     { 0xE5, (uint8_t []){ 0x37, 0x07, 0x12, 0x18, 0x0E, 0x0D, 0x17, 0x39, 0x44, 0x2E, 0x0C, 0x14, 0x14, 0x36, 0x3A, 0x2F, 0x0F }, 17, 0 },
     { 0xA4, (uint8_t []){ 0x85, 0x85, 0x95, 0x82, 0xAF, 0xAA, 0xAA, 0x80, 0x10, 0x30, 0x40, 0x40, 0x20, 0xFF, 0x60, 0x30 }, 16, 0 },
     { 0xA4, (uint8_t []){ 0x85, 0x85, 0x95, 0x85 }, 4, 0 },
-    { 0xBB, (uint8_t []){ 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 }, 8, 0 },
-    { 0x13, (uint8_t []){ 0x00 }, 0, 0 },
-    { 0x11, (uint8_t []){ 0x00 }, 0, 120 },
-    { 0x2C, (uint8_t []){ 0x00, 0x00, 0x00, 0x00 }, 4, 0 },
-    { 0x2A, (uint8_t []){ 0x00, 0x00, 0x01, 0x3F }, 4, 0 },
-    { 0x2B, (uint8_t []){ 0x00, 0x00, 0x01, 0xDF }, 4, 0 },
+    { 0xBB, (const uint8_t []){ 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 }, 8, 0 },
+    /* MADCTL = 0x00 (RGB, no mirror/swap); rotation is unreliable in hardware. */
+    { 0x36, (const uint8_t []){ 0x00 }, 1, 0 },
+    /* Tearing-effect line on (V-blank only). */
+    { 0x35, (const uint8_t []){ 0x00 }, 1, 0 },
+    /* Normal Display Mode On. */
+    { 0x13, NULL, 0, 0 },
+    /* Redundant SLPOUT (no-op on the awake panel), then DISPON. */
+    { 0x11, NULL, 0, 10 },
+    { 0x29, NULL, 0, 100 },
+    /* Prime the write pointer with a dummy memory-write (4 zero bytes). */
+    { 0x2C, (const uint8_t []){ 0x00, 0x00, 0x00, 0x00 }, 4, 0 },
 };
 
-/* Cached QSPI panel IO handle, used by the LVGL flush-done callback. */
-static esp_lcd_panel_io_handle_t s_panel_io = NULL;
+static void axs15231b_init_sequence(void)
+{
+    for (size_t i = 0; i < sizeof(s_axs15231b_init_cmds) / sizeof(s_axs15231b_init_cmds[0]); ++i) {
+        const axs_init_cmd_t *c = &s_axs15231b_init_cmds[i];
+        axs_send_cmd(c->cmd, c->len ? c->data : NULL, c->len);
+        if (c->delay_ms) {
+            vTaskDelay(pdMS_TO_TICKS(c->delay_ms));
+        }
+    }
+}
+
+/* Stream one full RGB565 frame to the panel inside a single CS-low burst. */
+static void axs_flush_full(const uint16_t *fb)
+{
+    ESP_ERROR_CHECK(spi_device_acquire_bus(s_spi, portMAX_DELAY));
+
+    axs_set_caset(0, BOARD_LCD_H_RES - 1);
+
+    axs_cs_low();
+    for (int row = 0; row < BOARD_LCD_V_RES; ++row) {
+        const uint16_t *src = fb + (size_t)row * BOARD_LCD_H_RES;
+        uint8_t *dst = s_row_buf;
+        for (int col = 0; col < BOARD_LCD_H_RES; ++col) {
+            uint16_t px = src[col];
+            /* LVGL renders little-endian RGB565; the panel expects MSB first. */
+            *dst++ = (uint8_t)(px >> 8);
+            *dst++ = (uint8_t)(px & 0xFF);
+        }
+        if (row == 0) {
+            axs_send_pixels_first(AXS_QSPI_MEMWR_RAMWR, s_row_buf, (size_t)BOARD_LCD_H_RES * 2);
+        } else {
+            axs_send_pixels_cont(s_row_buf, (size_t)BOARD_LCD_H_RES * 2);
+        }
+    }
+    axs_cs_high();
+
+    spi_device_release_bus(s_spi);
+}
 
 static esp_err_t display_panel_init(void)
 {
-    const spi_bus_config_t bus_config = AXS15231B_PANEL_BUS_QSPI_CONFIG(
-        BOARD_LCD_QSPI_CLK_GPIO,
-        BOARD_LCD_QSPI_D0_GPIO,
-        BOARD_LCD_QSPI_D1_GPIO,
-        BOARD_LCD_QSPI_D2_GPIO,
-        BOARD_LCD_QSPI_D3_GPIO,
-        BOARD_LCD_H_RES * BOARD_LCD_DRAW_BUFFER_LINES * sizeof(uint16_t));
-    ESP_RETURN_ON_ERROR(spi_bus_initialize(BOARD_LCD_QSPI_HOST, &bus_config, SPI_DMA_CH_AUTO), TAG, "qspi bus");
-
-    esp_lcd_panel_io_handle_t io_handle = NULL;
-    const esp_lcd_panel_io_spi_config_t io_config = AXS15231B_PANEL_IO_QSPI_CONFIG(BOARD_LCD_QSPI_CS_GPIO, NULL, NULL);
-    ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_spi(BOARD_LCD_QSPI_HOST, &io_config, &io_handle), TAG, "qspi io");
-
-    const axs15231b_vendor_config_t vendor_config = {
-        .init_cmds = s_axs15231b_init_cmds,
-        .init_cmds_size = sizeof(s_axs15231b_init_cmds) / sizeof(s_axs15231b_init_cmds[0]),
-        .flags = {
-            .use_qspi_interface = 1,
-        },
+    /* Drive CS by hand so the pixel burst stays within a single CS-low pulse. */
+    const gpio_config_t cs_cfg = {
+        .mode = GPIO_MODE_OUTPUT,
+        .pin_bit_mask = 1ULL << BOARD_LCD_QSPI_CS_GPIO,
     };
-    const esp_lcd_panel_dev_config_t panel_config = {
-        .reset_gpio_num = BOARD_LCD_RST_GPIO,
-        .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB,
-        .bits_per_pixel = BOARD_LCD_BITS_PER_PIXEL,
-        .vendor_config = (void *)&vendor_config,
-    };
-    ESP_RETURN_ON_ERROR(esp_lcd_new_panel_axs15231b(io_handle, &panel_config, &s_panel), TAG, "axs15231b panel");
-    ESP_RETURN_ON_ERROR(esp_lcd_panel_reset(s_panel), TAG, "panel reset");
-    ESP_RETURN_ON_ERROR(esp_lcd_panel_init(s_panel), TAG, "panel init");
-    ESP_RETURN_ON_ERROR(esp_lcd_panel_invert_color(s_panel, false), TAG, "panel invert");
-    /* Native portrait: no axis swap or mirroring. */
-    ESP_RETURN_ON_ERROR(esp_lcd_panel_swap_xy(s_panel, false), TAG, "panel swap");
-    ESP_RETURN_ON_ERROR(esp_lcd_panel_mirror(s_panel, false, false), TAG, "panel mirror");
-    ESP_RETURN_ON_ERROR(esp_lcd_panel_disp_on_off(s_panel, true), TAG, "panel on");
+    ESP_RETURN_ON_ERROR(gpio_config(&cs_cfg), TAG, "cs gpio");
+    axs_cs_high();
 
-    /* Cache the IO handle for the LVGL flush-done callback. */
-    s_panel_io = io_handle;
+    const spi_bus_config_t bus_config = {
+        .data0_io_num = BOARD_LCD_QSPI_D0_GPIO,
+        .data1_io_num = BOARD_LCD_QSPI_D1_GPIO,
+        .data2_io_num = BOARD_LCD_QSPI_D2_GPIO,
+        .data3_io_num = BOARD_LCD_QSPI_D3_GPIO,
+        .sclk_io_num = BOARD_LCD_QSPI_CLK_GPIO,
+        .max_transfer_sz = BOARD_LCD_H_RES * 2 + 16,
+        .flags = SPICOMMON_BUSFLAG_QUAD,
+    };
+    ESP_RETURN_ON_ERROR(spi_bus_initialize(AXS_SPI_HOST, &bus_config, SPI_DMA_CH_AUTO), TAG, "qspi bus");
+
+    const spi_device_interface_config_t dev_config = {
+        .command_bits = 8,
+        .address_bits = 24,
+        .mode = 0,
+        .clock_speed_hz = BOARD_LCD_QSPI_PCLK_HZ,
+        .spics_io_num = -1, /* CS driven manually */
+        .queue_size = 7,
+        .flags = SPI_DEVICE_HALFDUPLEX,
+    };
+    ESP_RETURN_ON_ERROR(spi_bus_add_device(AXS_SPI_HOST, &dev_config, &s_spi), TAG, "qspi dev");
+
+    s_row_buf = heap_caps_malloc((size_t)BOARD_LCD_H_RES * 2, MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
+    if (s_row_buf == NULL) {
+        ESP_LOGE(TAG, "row scratch alloc failed");
+        return ESP_ERR_NO_MEM;
+    }
+
+    axs15231b_init_sequence();
+
+    /*
+     * Clear the on-chip GRAM to black before the backlight comes up. The init
+     * sequence ends with DISPON, so the panel is already scanning out whatever
+     * random bits powered up in GRAM; painting it black now avoids a flash of
+     * garbage before the first LVGL flush arrives.
+     */
+    memset(s_row_buf, 0, (size_t)BOARD_LCD_H_RES * 2);
+    ESP_ERROR_CHECK(spi_device_acquire_bus(s_spi, portMAX_DELAY));
+    axs_set_caset(0, BOARD_LCD_H_RES - 1);
+    axs_cs_low();
+    for (int row = 0; row < BOARD_LCD_V_RES; ++row) {
+        if (row == 0) {
+            axs_send_pixels_first(AXS_QSPI_MEMWR_RAMWR, s_row_buf, (size_t)BOARD_LCD_H_RES * 2);
+        } else {
+            axs_send_pixels_cont(s_row_buf, (size_t)BOARD_LCD_H_RES * 2);
+        }
+    }
+    axs_cs_high();
+    spi_device_release_bus(s_spi);
+
     return ESP_OK;
+}
+
+/*
+ * LVGL flush callback. The display is created in direct render mode with a
+ * single full-screen buffer, so px_map always points at the whole frame; push
+ * it once per refresh (on the last dirty area) and report completion.
+ */
+static void axs_lvgl_flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map)
+{
+    (void)area;
+    if (lv_display_flush_is_last(disp)) {
+        axs_flush_full((const uint16_t *)px_map);
+    }
+    lv_display_flush_ready(disp);
 }
 
 static esp_err_t display_lvgl_init(void)
@@ -371,27 +582,25 @@ static esp_err_t display_lvgl_init(void)
     const lvgl_port_cfg_t port_cfg = ESP_LVGL_PORT_INIT_CONFIG();
     ESP_RETURN_ON_ERROR(lvgl_port_init(&port_cfg), TAG, "lvgl port");
 
-    const lvgl_port_display_cfg_t disp_cfg = {
-        .io_handle = s_panel_io,
-        .panel_handle = s_panel,
-        .buffer_size = BOARD_LCD_H_RES * BOARD_LCD_DRAW_BUFFER_LINES,
-        .double_buffer = true,
-        .hres = BOARD_LCD_H_RES,
-        .vres = BOARD_LCD_V_RES,
-        .monochrome = false,
-        .color_format = LV_COLOR_FORMAT_RGB565,
-        .flags = {
-            .buff_dma = false,
-            .buff_spiram = true,
-            /*
-             * The AXS15231B QSPI panel expects big-endian RGB565, while LVGL
-             * renders little-endian, so byte-swap each pixel on flush.
-             */
-            .swap_bytes = true,
-        },
-    };
+    const size_t fb_bytes = (size_t)BOARD_LCD_H_RES * BOARD_LCD_V_RES * sizeof(uint16_t);
+    void *draw_buf = heap_caps_malloc(fb_bytes, MALLOC_CAP_SPIRAM);
+    if (draw_buf == NULL) {
+        ESP_LOGE(TAG, "draw buffer alloc failed (%u B)", (unsigned)fb_bytes);
+        return ESP_ERR_NO_MEM;
+    }
 
-    s_display = lvgl_port_add_disp(&disp_cfg);
+    /* Create the display under the port lock so the LVGL task does not race it. */
+    if (!lvgl_port_lock(0)) {
+        return ESP_FAIL;
+    }
+    s_display = lv_display_create(BOARD_LCD_H_RES, BOARD_LCD_V_RES);
+    if (s_display != NULL) {
+        lv_display_set_color_format(s_display, LV_COLOR_FORMAT_RGB565);
+        lv_display_set_flush_cb(s_display, axs_lvgl_flush_cb);
+        lv_display_set_buffers(s_display, draw_buf, NULL, fb_bytes, LV_DISPLAY_RENDER_MODE_DIRECT);
+    }
+    lvgl_port_unlock();
+
     return (s_display != NULL) ? ESP_OK : ESP_FAIL;
 }
 
