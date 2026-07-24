@@ -11,7 +11,7 @@
 
 #define TOUCH_GAMEPAD_NVS_NAMESPACE "touchgp"
 #define TOUCH_GAMEPAD_NVS_KEY "config"
-#define TOUCH_GAMEPAD_CONFIG_VERSION 1U
+#define TOUCH_GAMEPAD_CONFIG_VERSION 2U
 #define TOUCH_GAMEPAD_TAP_DISTANCE_LIMIT 32
 #define TOUCH_GAMEPAD_SLIDE_DISTANCE_MINIMUM 24
 #define TOUCH_GAMEPAD_TAP_DISTANCE_LIMIT_SQUARED (TOUCH_GAMEPAD_TAP_DISTANCE_LIMIT * TOUCH_GAMEPAD_TAP_DISTANCE_LIMIT)
@@ -33,8 +33,8 @@ typedef struct {
     touch_gamepad_transport_t transport_mode;
     touch_gamepad_theme_t theme;
     uint8_t tap_buttons[TOUCH_GAMEPAD_TAP_BINDING_COUNT];
-    touch_gamepad_axis_binding_t one_finger_slide;
-    touch_gamepad_axis_binding_t two_finger_slide;
+    touch_gamepad_axis_binding_t joystick_slide;
+    bool disable_screen_updates;
 } touch_gamepad_persisted_config_t;
 
 static const uint8_t s_default_tap_buttons[TOUCH_GAMEPAD_TAP_BINDING_COUNT] = {
@@ -163,8 +163,8 @@ static void touch_gamepad_copy_persisted_to_runtime(const touch_gamepad_persiste
     config->transport_mode = persisted->transport_mode;
     config->theme = persisted->theme;
     memcpy(config->tap_buttons, persisted->tap_buttons, sizeof(config->tap_buttons));
-    config->one_finger_slide = persisted->one_finger_slide;
-    config->two_finger_slide = persisted->two_finger_slide;
+    config->joystick_slide = persisted->joystick_slide;
+    config->disable_screen_updates = persisted->disable_screen_updates;
     config->repair_requested = false;
 }
 
@@ -176,8 +176,8 @@ static void touch_gamepad_copy_runtime_to_persisted(const touch_gamepad_config_t
     persisted->transport_mode = config->transport_mode;
     persisted->theme = config->theme;
     memcpy(persisted->tap_buttons, config->tap_buttons, sizeof(config->tap_buttons));
-    persisted->one_finger_slide = config->one_finger_slide;
-    persisted->two_finger_slide = config->two_finger_slide;
+    persisted->joystick_slide = config->joystick_slide;
+    persisted->disable_screen_updates = config->disable_screen_updates;
 }
 
 static void touch_gamepad_sanitize_config(touch_gamepad_config_t *config)
@@ -296,10 +296,9 @@ void touch_gamepad_config_set_defaults(touch_gamepad_config_t *config)
     config->theme = TOUCH_GAMEPAD_THEME_BLUE_ON_BLACK;
 #endif
     memcpy(config->tap_buttons, s_default_tap_buttons, sizeof(config->tap_buttons));
-    config->one_finger_slide.axis_x = 0;
-    config->one_finger_slide.axis_y = 1;
-    config->two_finger_slide.axis_x = 2;
-    config->two_finger_slide.axis_y = 3;
+    config->joystick_slide.axis_x = 0;
+    config->joystick_slide.axis_y = 1;
+    config->disable_screen_updates = false;
     config->repair_requested = false;
 }
 
@@ -440,6 +439,7 @@ bool touch_gamepad_detect_gesture(touch_gamepad_gesture_state_t *state,
 enum {
     TOUCH_GAMEPAD_MAIN_ROW_TRANSPORT = 0,
     TOUCH_GAMEPAD_MAIN_ROW_THEME,
+    TOUCH_GAMEPAD_MAIN_ROW_SCREEN_UPDATES,
     TOUCH_GAMEPAD_MAIN_ROW_MAPPING,
     TOUCH_GAMEPAD_MAIN_ROW_REPAIR,
     TOUCH_GAMEPAD_MAIN_ROW_SAVE,
@@ -448,8 +448,7 @@ enum {
 };
 
 enum {
-    TOUCH_GAMEPAD_MAPPING_ROW_SLIDE_ONE = TOUCH_GAMEPAD_TAP_BINDING_COUNT,
-    TOUCH_GAMEPAD_MAPPING_ROW_SLIDE_TWO,
+    TOUCH_GAMEPAD_MAPPING_ROW_SLIDE = TOUCH_GAMEPAD_TAP_BINDING_COUNT,
     TOUCH_GAMEPAD_MAPPING_ROW_SAVE,
     TOUCH_GAMEPAD_MAPPING_ROW_CANCEL,
     TOUCH_GAMEPAD_MAPPING_ROW_COUNT,
@@ -495,6 +494,11 @@ static void touch_gamepad_menu_build_main_view(const touch_gamepad_config_t *con
              config->theme == TOUCH_GAMEPAD_THEME_GREEN_ON_BLACK ? "green" : "blue");
     view->rows[TOUCH_GAMEPAD_MAIN_ROW_THEME].kind = TOUCH_GAMEPAD_MENU_ROW_CHOICE;
 
+    snprintf(view->rows[TOUCH_GAMEPAD_MAIN_ROW_SCREEN_UPDATES].label, TOUCH_GAMEPAD_MENU_LABEL_LENGTH, "Screen updates");
+    snprintf(view->rows[TOUCH_GAMEPAD_MAIN_ROW_SCREEN_UPDATES].value, TOUCH_GAMEPAD_MENU_VALUE_LENGTH, "%s",
+             config->disable_screen_updates ? "off" : "on");
+    view->rows[TOUCH_GAMEPAD_MAIN_ROW_SCREEN_UPDATES].kind = TOUCH_GAMEPAD_MENU_ROW_CHOICE;
+
     snprintf(view->rows[TOUCH_GAMEPAD_MAIN_ROW_MAPPING].label, TOUCH_GAMEPAD_MENU_LABEL_LENGTH, "Buttons and axes");
     snprintf(view->rows[TOUCH_GAMEPAD_MAIN_ROW_MAPPING].value, TOUCH_GAMEPAD_MENU_VALUE_LENGTH, "tap to edit");
     view->rows[TOUCH_GAMEPAD_MAIN_ROW_MAPPING].kind = TOUCH_GAMEPAD_MENU_ROW_ACTION;
@@ -534,17 +538,11 @@ static void touch_gamepad_menu_build_mapping_view(const touch_gamepad_config_t *
         view->rows[i].kind = TOUCH_GAMEPAD_MENU_ROW_CHOICE;
     }
 
-    snprintf(view->rows[TOUCH_GAMEPAD_MAPPING_ROW_SLIDE_ONE].label, TOUCH_GAMEPAD_MENU_LABEL_LENGTH, "1-finger slide");
-    touch_gamepad_format_axis_pair(&config->one_finger_slide,
-                                   view->rows[TOUCH_GAMEPAD_MAPPING_ROW_SLIDE_ONE].value,
+    snprintf(view->rows[TOUCH_GAMEPAD_MAPPING_ROW_SLIDE].label, TOUCH_GAMEPAD_MENU_LABEL_LENGTH, "Joystick axes");
+    touch_gamepad_format_axis_pair(&config->joystick_slide,
+                                   view->rows[TOUCH_GAMEPAD_MAPPING_ROW_SLIDE].value,
                                    TOUCH_GAMEPAD_MENU_VALUE_LENGTH);
-    view->rows[TOUCH_GAMEPAD_MAPPING_ROW_SLIDE_ONE].kind = TOUCH_GAMEPAD_MENU_ROW_CHOICE;
-
-    snprintf(view->rows[TOUCH_GAMEPAD_MAPPING_ROW_SLIDE_TWO].label, TOUCH_GAMEPAD_MENU_LABEL_LENGTH, "2-finger slide");
-    touch_gamepad_format_axis_pair(&config->two_finger_slide,
-                                   view->rows[TOUCH_GAMEPAD_MAPPING_ROW_SLIDE_TWO].value,
-                                   TOUCH_GAMEPAD_MENU_VALUE_LENGTH);
-    view->rows[TOUCH_GAMEPAD_MAPPING_ROW_SLIDE_TWO].kind = TOUCH_GAMEPAD_MENU_ROW_CHOICE;
+    view->rows[TOUCH_GAMEPAD_MAPPING_ROW_SLIDE].kind = TOUCH_GAMEPAD_MENU_ROW_CHOICE;
 
     snprintf(view->rows[TOUCH_GAMEPAD_MAPPING_ROW_SAVE].label, TOUCH_GAMEPAD_MENU_LABEL_LENGTH, "Save");
     view->rows[TOUCH_GAMEPAD_MAPPING_ROW_SAVE].value[0] = '\0';
@@ -592,6 +590,9 @@ static touch_gamepad_menu_result_t touch_gamepad_menu_tap_main(touch_gamepad_men
                             ? TOUCH_GAMEPAD_THEME_GREEN_ON_BLACK
                             : TOUCH_GAMEPAD_THEME_BLUE_ON_BLACK;
         return TOUCH_GAMEPAD_MENU_RESULT_THEME_CHANGED;
+    case TOUCH_GAMEPAD_MAIN_ROW_SCREEN_UPDATES:
+        config->disable_screen_updates = !config->disable_screen_updates;
+        return TOUCH_GAMEPAD_MENU_RESULT_CHANGED;
     case TOUCH_GAMEPAD_MAIN_ROW_MAPPING:
         return TOUCH_GAMEPAD_MENU_RESULT_OPEN_MAPPING;
     case TOUCH_GAMEPAD_MAIN_ROW_REPAIR:
@@ -625,11 +626,8 @@ static touch_gamepad_menu_result_t touch_gamepad_menu_tap_mapping(touch_gamepad_
     }
 
     switch (row) {
-    case TOUCH_GAMEPAD_MAPPING_ROW_SLIDE_ONE:
-        touch_gamepad_rotate_axis_binding(&config->one_finger_slide, step);
-        return TOUCH_GAMEPAD_MENU_RESULT_CHANGED;
-    case TOUCH_GAMEPAD_MAPPING_ROW_SLIDE_TWO:
-        touch_gamepad_rotate_axis_binding(&config->two_finger_slide, step);
+    case TOUCH_GAMEPAD_MAPPING_ROW_SLIDE:
+        touch_gamepad_rotate_axis_binding(&config->joystick_slide, step);
         return TOUCH_GAMEPAD_MENU_RESULT_CHANGED;
     case TOUCH_GAMEPAD_MAPPING_ROW_SAVE:
         return TOUCH_GAMEPAD_MENU_RESULT_SAVE;
@@ -665,8 +663,7 @@ void touch_gamepad_build_mapping_snapshot(const touch_gamepad_config_t *config,
     size_t index;
 
     memset(snapshot, 0, sizeof(*snapshot));
-    snapshot->one_finger_slide = config->one_finger_slide;
-    snapshot->two_finger_slide = config->two_finger_slide;
+    snapshot->joystick_slide = config->joystick_slide;
 
     for (index = 0; index < TOUCH_GAMEPAD_TAP_BINDING_COUNT; ++index) {
         uint8_t button = config->tap_buttons[index];
@@ -694,23 +691,12 @@ esp_err_t touch_gamepad_set_tap_binding(touch_gamepad_config_t *config, uint8_t 
 }
 
 esp_err_t touch_gamepad_set_slide_binding(touch_gamepad_config_t *config,
-                                          uint8_t finger_count,
                                           int8_t axis_x,
                                           int8_t axis_y)
 {
-    if (finger_count == 1U) {
-        config->one_finger_slide.axis_x = axis_x;
-        config->one_finger_slide.axis_y = axis_y;
-        return touch_gamepad_config_save(config);
-    }
-
-    if (finger_count == 2U) {
-        config->two_finger_slide.axis_x = axis_x;
-        config->two_finger_slide.axis_y = axis_y;
-        return touch_gamepad_config_save(config);
-    }
-
-    return ESP_ERR_INVALID_ARG;
+    config->joystick_slide.axis_x = axis_x;
+    config->joystick_slide.axis_y = axis_y;
+    return touch_gamepad_config_save(config);
 }
 
 void touch_gamepad_log_configuration(const touch_gamepad_config_t *config)
@@ -721,8 +707,8 @@ void touch_gamepad_log_configuration(const touch_gamepad_config_t *config)
     touch_gamepad_build_mapping_snapshot(config, &snapshot);
     ESP_LOGI(TAG, "Transport: %s", touch_gamepad_transport_name(config->transport_mode));
     ESP_LOGI(TAG, "Theme: %s", touch_gamepad_theme_name(config->theme));
-    ESP_LOGI(TAG, "One-finger slide axes: %d,%d", snapshot.one_finger_slide.axis_x, snapshot.one_finger_slide.axis_y);
-    ESP_LOGI(TAG, "Two-finger slide axes: %d,%d", snapshot.two_finger_slide.axis_x, snapshot.two_finger_slide.axis_y);
+    ESP_LOGI(TAG, "Screen updates: %s", config->disable_screen_updates ? "disabled" : "enabled");
+    ESP_LOGI(TAG, "Joystick slide axes: %d,%d", snapshot.joystick_slide.axis_x, snapshot.joystick_slide.axis_y);
 
     for (index = 0; index < TOUCH_GAMEPAD_TAP_BINDING_COUNT; ++index) {
         ESP_LOGI(TAG,

@@ -39,13 +39,17 @@ Reference material for the two boards:
 
 - Upper half of the screen
   - Split into four tap zones arranged as two rows and two columns.
-  - Each zone accepts one-finger and two-finger taps, giving eight tap bindings
-    (four zones times two finger counts). Each binding maps to a gamepad button.
+  - Touching a zone presses the gamepad button bound to that zone and lifting the
+    finger releases it, so the button is held for exactly as long as the finger
+    rests on the zone. The zone lights up while it is held.
 - Lower half of the screen
-  - One-finger slides drive one joystick axis pair.
-  - Two-finger slides drive a second joystick axis pair.
-  - Slide distance is scaled to the signed axis range and re-centers when the
-    finger lifts.
+  - Acts as a one-finger analog joystick with a fixed central point. The joystick
+    tracks a single finger (any additional fingers on the lower half are
+    ignored). Sliding the finger away from the center drives a joystick axis pair
+    whose values are proportional to the distance from the center, and the axes
+    re-center when the finger lifts.
+  - The screen draws the central point and a vector pointing from it to the
+    current touch point.
 - Configuration menu unlock gesture
   - Tap the corners in the order lower-left, upper-left, upper-right,
     lower-right. Repeating the sequence closes the menu (discarding unsaved
@@ -76,12 +80,17 @@ Main screen rows:
 2. Color theme
    - Rotates between blue-on-black and green-on-black. The change is previewed
      live and persisted on Save.
-3. Buttons and axes
+3. Screen updates
+   - Rotates between `on` and `off`. When set to `off`, the live gameplay screen
+     (tap-zone highlights, joystick vector and status line) stops being redrawn
+     so the picture stays static; gameplay and HID output are unaffected. The
+     configuration menu still renders so the setting can be turned back on.
+4. Buttons and axes
    - Opens the mapping sub-menu (see below).
-4. BLE pairing reset
+5. BLE pairing reset
    - Removes the current BLE bond and restarts advertising so a new host can
      pair. Only meaningful in BLE mode; the action runs immediately.
-5. Save / Cancel
+6. Save / Cancel
    - Save writes every edit to NVS and closes the menu. Cancel discards the
      edits and closes the menu.
 
@@ -89,25 +98,25 @@ Mapping sub-menu rows:
 
 - Eight `Zone N M-finger` choice rows, each rotating through the gamepad button
   bound to that tap (one- and two-finger taps edit separate bindings).
-- `1-finger slide` and `2-finger slide` choice rows, each rotating that slide's
-  joystick axis pair.
+- A `Joystick axes` choice row that rotates the joystick's axis pair.
 - Save returns to the main menu keeping the mapping edits; Cancel returns to the
   main menu discarding the mapping edits made in the sub-menu.
 
 ## Firmware architecture
 
 - `main/main.c` runs the boot sequence and the touch event loop: it polls the
-  touch controller, tracks a gesture from touch-down to touch-up, feeds the
-  completed frame to the gesture engine, and turns the result into gamepad
-  reports or menu actions.
+  touch controller, drives the buttons and the joystick from the live touch
+  state every poll (press, hold and release in real time), and still tracks
+  corner taps to detect the menu unlock sequence and to drive the menu.
 - `main/touch_gamepad.c` / `main/touch_gamepad.h` hold the board preset table,
   the gesture-detection state machine, the menu state machine, and the NVS-backed
   configuration.
 - `main/boards.h` centralizes the per-board display and touch pin assignments.
 - `main/display.c` brings up the ST7701 RGB panel and the LVGL port.
 - `main/touchpad.c` wraps the GT911 controller and returns up to two touch points.
-- `main/ui.c` builds the LVGL screen: the tap zones, the slide surface with a
-  live joystick marker, a status line, and the menu / mapping overlays.
+- `main/ui.c` builds the LVGL screen: the tap zones that light up while pressed,
+  the lower-half joystick surface with a central point and a live vector to the
+  touch point, a status line, and the menu / mapping overlays.
 - `main/gamepad_hid.h` defines the shared HID report descriptor and report
   struct used by both transports.
 - `main/gamepad_backend.c` caches the logical gamepad state and dispatches it to
@@ -157,9 +166,9 @@ a reboot:
 
 - selected transport mode
 - selected color theme
+- screen updates enabled or disabled
 - eight tap-to-button bindings
-- one-finger slide axis pair
-- two-finger slide axis pair
+- joystick slide axis pair
 
 ## ASCII-only rule
 

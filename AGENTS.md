@@ -29,16 +29,25 @@ emulate a BLE or USB gamepad.
 
 ## Implementation notes
 
-- Keep the upper half of the screen mapped to four tap zones.
-- Keep the lower half of the screen mapped to one-finger and two-finger slide
-  gestures.
+- Keep the upper half of the screen mapped to four tap zones. Touching a zone
+  presses its bound button and lifting the finger releases it (real-time hold),
+  and the zone lights up while held.
+- Keep the lower half of the screen mapped to a one-finger analog joystick: a
+  fixed central point, axes proportional to the finger's distance from the
+  center, and a drawn vector from the center to the touch point. The joystick
+  tracks a single finger (additional lower-half fingers are ignored). Re-center
+  on release.
 - Preserve the menu unlock sequence: lower-left, upper-left, upper-right,
   lower-right.
 - Drive the menu with one-finger taps only: tapping a choice row's left or right
   half rotates its value, tapping an action row runs it. Keep the main menu rows
-  limited to transport mode, theme selection, mapping, BLE pairing reset, and the
-  Save/Cancel actions unless requirements change. Menu edits apply to a draft
-  copy and are only persisted to NVS on Save.
+  limited to transport mode, theme selection, screen-updates toggle, mapping, BLE
+  pairing reset, and the Save/Cancel actions unless requirements change. Menu
+  edits apply to a draft copy and are only persisted to NVS on Save.
+- Support a "Screen updates" setting that, when off, freezes the live gameplay
+  screen (tap-zone highlights, joystick vector, status line) without affecting
+  gameplay or HID output; the menu overlay must still render so it can be toggled
+  back on.
 - Allow the menu list to scroll (one-finger slide) when it is taller than the
   screen so every row remains reachable.
 - Store runtime configuration in NVS so gesture mappings and theme changes

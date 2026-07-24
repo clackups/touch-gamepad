@@ -33,6 +33,16 @@ static const char *TAG = "display";
  */
 #define BOARD_LCD_BOUNCE_BUFFER_LINES 10
 
+/*
+ * Height (in scan lines) of each LVGL draw buffer. LVGL renders only the
+ * invalidated (dirty) areas into these buffers and esp_lvgl_port pushes just
+ * those rectangles to the panel, so the buffers only need to hold the largest
+ * expected dirty region rather than the whole screen. A quarter-screen buffer
+ * comfortably covers the moving joystick vector while keeping partial updates
+ * cheap.
+ */
+#define BOARD_LCD_DRAW_BUFFER_LINES (BOARD_LCD_V_RES / 4)
+
 static esp_lcd_panel_handle_t s_panel = NULL;
 static lv_display_t *s_display = NULL;
 
@@ -212,7 +222,7 @@ static esp_err_t display_panel_init(void)
         .vsync_gpio_num = BOARD_LCD_VSYNC_GPIO,
         .hsync_gpio_num = BOARD_LCD_HSYNC_GPIO,
         .disp_gpio_num = BOARD_LCD_DISP_GPIO,
-        .num_fbs = 2,
+        .num_fbs = 1,
         .bounce_buffer_size_px = BOARD_LCD_H_RES * BOARD_LCD_BOUNCE_BUFFER_LINES,
         .timings = s_panel_timing,
         .flags.fb_in_psram = 1,
@@ -260,8 +270,18 @@ static esp_err_t display_lvgl_init(void)
 
     const lvgl_port_display_cfg_t disp_cfg = {
         .panel_handle = s_panel,
-        .buffer_size = BOARD_LCD_H_RES * BOARD_LCD_V_RES,
-        .double_buffer = true,
+        .buffer_size = BOARD_LCD_H_RES * BOARD_LCD_DRAW_BUFFER_LINES,
+        /*
+         * A single draw buffer is enough. For an RGB panel in partial mode the
+         * esp_lvgl_port flush is a synchronous copy of the dirty rectangle into
+         * the panel's framebuffer (it calls lv_disp_flush_ready() immediately),
+         * so there is no asynchronous DMA transfer for a second buffer to overlap
+         * with. A second draw buffer would only double the PSRAM traffic and
+         * compete with the RGB panel's bounce-buffer DMA, which is exactly the
+         * contention that produces the whole-frame disturbance we are trying to
+         * avoid.
+         */
+        .double_buffer = false,
         .hres = BOARD_LCD_H_RES,
         .vres = BOARD_LCD_V_RES,
         .monochrome = false,
@@ -270,13 +290,30 @@ static esp_err_t display_lvgl_init(void)
             .buff_dma = false,
             .buff_spiram = true,
             .swap_bytes = false,
-            .full_refresh = true,
+            /*
+             * Partial rendering. LVGL renders only the invalidated areas into
+             * the smaller draw buffers above and esp_lvgl_port pushes just those
+             * rectangles to the panel (the "else" branch of its flush callback).
+             * full_refresh/direct_mode are deliberately left off: for an RGB
+             * panel both of those repaint and re-transmit the entire framebuffer
+             * on every flush and, with two framebuffers, swap between them, which
+             * is exactly what made the whole picture jerk when the joystick moved.
+             * A single framebuffer (num_fbs = 1) with partial writes updates only
+             * the changed pixels in place.
+             */
+            .full_refresh = false,
+            .direct_mode = false,
         },
     };
     const lvgl_port_display_rgb_cfg_t rgb_cfg = {
         .flags = {
             .bb_mode = true,
-            .avoid_tearing = true,
+            /*
+             * avoid_tearing would make LVGL draw straight into the panel's
+             * framebuffers and force full-frame transfers; keep it off so the
+             * partial-update path above is used.
+             */
+            .avoid_tearing = false,
         },
     };
 
