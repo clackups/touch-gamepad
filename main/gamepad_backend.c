@@ -18,9 +18,82 @@
 
 static const char *TAG = "gamepad_backend";
 
-static gamepad_report_t s_report;
+/*
+ * Logical gamepad state maintained by the application: a bit per named button
+ * and four signed 8-bit axes. It is translated into the Xbox Wireless
+ * Controller input report by gamepad_backend_build_report() at send time.
+ */
+static uint16_t s_buttons;
+static int8_t s_axes[GAMEPAD_AXIS_COUNT];
 static touch_gamepad_transport_t s_transport = TOUCH_GAMEPAD_TRANSPORT_BLE;
 static bool s_active = false;
+
+/* Map a signed 8-bit axis [-127, 127] onto an Xbox stick value [0, 65535]. */
+static uint16_t gamepad_backend_axis_to_stick(int8_t value)
+{
+    int32_t scaled = (int32_t)GAMEPAD_HID_STICK_CENTER + (int32_t)value * 256;
+    if (scaled < 0) {
+        scaled = 0;
+    } else if (scaled > GAMEPAD_HID_STICK_MAX) {
+        scaled = GAMEPAD_HID_STICK_MAX;
+    }
+    return (uint16_t)scaled;
+}
+
+/*
+ * Translate the logical button/axis state into an Xbox Wireless Controller
+ * input report. The tap-binding button order (A, B, X, Y, L1, R1, L2, R2,
+ * START, SELECT, L3, R3) matches the labels shown in the mapping UI; L2/R2 map
+ * onto the analog triggers, everything else onto the Xbox button field.
+ */
+static void gamepad_backend_build_report(gamepad_report_t *report)
+{
+    memset(report, 0, sizeof(*report));
+
+    report->x = gamepad_backend_axis_to_stick(s_axes[0]);
+    report->y = gamepad_backend_axis_to_stick(s_axes[1]);
+    report->z = gamepad_backend_axis_to_stick(s_axes[2]);
+    report->rz = gamepad_backend_axis_to_stick(s_axes[3]);
+
+    uint16_t xbox_buttons = 0;
+    if (s_buttons & (1U << 0)) {
+        xbox_buttons |= GAMEPAD_HID_BTN_A;
+    }
+    if (s_buttons & (1U << 1)) {
+        xbox_buttons |= GAMEPAD_HID_BTN_B;
+    }
+    if (s_buttons & (1U << 2)) {
+        xbox_buttons |= GAMEPAD_HID_BTN_X;
+    }
+    if (s_buttons & (1U << 3)) {
+        xbox_buttons |= GAMEPAD_HID_BTN_Y;
+    }
+    if (s_buttons & (1U << 4)) {
+        xbox_buttons |= GAMEPAD_HID_BTN_LB;
+    }
+    if (s_buttons & (1U << 5)) {
+        xbox_buttons |= GAMEPAD_HID_BTN_RB;
+    }
+    if (s_buttons & (1U << 6)) {
+        report->brake = GAMEPAD_HID_TRIGGER_MAX;
+    }
+    if (s_buttons & (1U << 7)) {
+        report->accelerator = GAMEPAD_HID_TRIGGER_MAX;
+    }
+    if (s_buttons & (1U << 8)) {
+        xbox_buttons |= GAMEPAD_HID_BTN_MENU;
+    }
+    if (s_buttons & (1U << 9)) {
+        xbox_buttons |= GAMEPAD_HID_BTN_VIEW;
+    }
+    if (s_buttons & (1U << 10)) {
+        xbox_buttons |= GAMEPAD_HID_BTN_LS;
+    }
+    if (s_buttons & (1U << 11)) {
+        xbox_buttons |= GAMEPAD_HID_BTN_RS;
+    }
+    report->buttons = xbox_buttons;
+}
 
 esp_err_t gamepad_backend_start(touch_gamepad_transport_t transport)
 {
@@ -87,9 +160,9 @@ void gamepad_backend_set_button(uint8_t button_index, bool pressed)
 
     const uint16_t mask = (uint16_t)(1U << button_index);
     if (pressed) {
-        s_report.buttons |= mask;
+        s_buttons |= mask;
     } else {
-        s_report.buttons &= (uint16_t)~mask;
+        s_buttons &= (uint16_t)~mask;
     }
 }
 
@@ -99,12 +172,13 @@ void gamepad_backend_set_axis(uint8_t axis_index, int8_t value)
         return;
     }
 
-    s_report.axes[axis_index] = value;
+    s_axes[axis_index] = value;
 }
 
 void gamepad_backend_reset_state(void)
 {
-    memset(&s_report, 0, sizeof(s_report));
+    s_buttons = 0;
+    memset(s_axes, 0, sizeof(s_axes));
 }
 
 void gamepad_backend_send(void)
@@ -113,10 +187,13 @@ void gamepad_backend_send(void)
         return;
     }
 
+    gamepad_report_t report;
+    gamepad_backend_build_report(&report);
+
     if (s_transport == TOUCH_GAMEPAD_TRANSPORT_USB) {
-        usb_gamepad_send(&s_report);
+        usb_gamepad_send(&report);
     } else {
-        ble_gamepad_send(&s_report);
+        ble_gamepad_send(&report);
     }
 }
 

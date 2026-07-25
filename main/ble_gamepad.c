@@ -38,13 +38,20 @@ static volatile bool s_started = false;
 #define BLE_GAMEPAD_ADV_INSTANCE 0
 #define BLE_GAMEPAD_ADV_SET_COUNT 1
 
-/* Raw advertising payload: flags, gamepad appearance (0x03C4), the HID service
- * UUID (0x1812), and the complete local name. */
+/* Raw advertising payload: flags, gamepad appearance (0x03C4) and the HID
+ * service UUID (0x1812). The complete local name is too long to also fit in the
+ * 31-byte legacy advertising PDU, so it is carried in the scan response below. */
 static uint8_t s_ext_adv_raw_data[] = {
     0x02, ESP_BLE_AD_TYPE_FLAG, 0x06,
     0x03, ESP_BLE_AD_TYPE_APPEARANCE, 0xC4, 0x03,
     0x03, ESP_BLE_AD_TYPE_16SRV_CMPL, 0x12, 0x18,
-    0x0E, ESP_BLE_AD_TYPE_NAME_CMPL, 'T', 'o', 'u', 'c', 'h', ' ', 'G', 'a', 'm', 'e', 'p', 'a', 'd',
+};
+
+/* Scan response payload: the complete local name "Xbox Wireless Controller". */
+static uint8_t s_ext_scan_rsp_data[] = {
+    0x19, ESP_BLE_AD_TYPE_NAME_CMPL,
+    'X', 'b', 'o', 'x', ' ', 'W', 'i', 'r', 'e', 'l', 'e', 's', 's', ' ',
+    'C', 'o', 'n', 't', 'r', 'o', 'l', 'l', 'e', 'r',
 };
 
 static esp_ble_gap_ext_adv_params_t s_ext_adv_params = {
@@ -71,6 +78,8 @@ static esp_ble_gap_ext_adv_t s_ext_adv[BLE_GAMEPAD_ADV_SET_COUNT] = {
  * advertising configuration chain:
  *   set_params -> ESP_GAP_BLE_EXT_ADV_SET_PARAMS_COMPLETE_EVT
  *             -> config_ext_adv_data_raw -> ESP_GAP_BLE_EXT_ADV_DATA_SET_COMPLETE_EVT
+ *             -> config_ext_scan_rsp_data_raw
+ *                          -> ESP_GAP_BLE_EXT_SCAN_RSP_DATA_SET_COMPLETE_EVT
  *             -> ext_adv_start
  * Always starting from set_params guarantees the controller has an advertising
  * set registered for the instance before ext_adv_start is issued. Calling
@@ -106,13 +115,23 @@ static void ble_gamepad_gap_event(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_p
                      param->ext_adv_data_set.status);
             break;
         }
+        esp_ble_gap_config_ext_scan_rsp_data_raw(BLE_GAMEPAD_ADV_INSTANCE,
+                                                 sizeof(s_ext_scan_rsp_data),
+                                                 s_ext_scan_rsp_data);
+        break;
+    case ESP_GAP_BLE_EXT_SCAN_RSP_DATA_SET_COMPLETE_EVT:
+        if (param->scan_rsp_set.status != ESP_BT_STATUS_SUCCESS) {
+            ESP_LOGE(TAG, "Ext scan rsp data set failed, status 0x%x",
+                     param->scan_rsp_set.status);
+            break;
+        }
         esp_ble_gap_ext_adv_start(BLE_GAMEPAD_ADV_SET_COUNT, s_ext_adv);
         break;
     case ESP_GAP_BLE_EXT_ADV_START_COMPLETE_EVT:
         if (param->ext_adv_start.status != ESP_BT_STATUS_SUCCESS) {
             ESP_LOGE(TAG, "Ext adv start failed, status 0x%x", param->ext_adv_start.status);
         } else {
-            ESP_LOGI(TAG, "Advertising as \"Touch Gamepad\"");
+            ESP_LOGI(TAG, "Advertising as \"" GAMEPAD_HID_PRODUCT_NAME "\"");
         }
         break;
     case ESP_GAP_BLE_SEC_REQ_EVT:
@@ -136,7 +155,7 @@ static void ble_gamepad_hidd_event(void *handler_args, esp_event_base_t base, in
 
     switch (event) {
     case ESP_HIDD_START_EVENT:
-        esp_ble_gap_set_device_name("Touch Gamepad");
+        esp_ble_gap_set_device_name(GAMEPAD_HID_PRODUCT_NAME);
         ble_gamepad_start_advertising();
         break;
     case ESP_HIDD_CONNECT_EVENT:
@@ -226,11 +245,11 @@ esp_err_t ble_gamepad_start(void)
 
     static esp_hid_device_config_t hid_config;
     memset(&hid_config, 0, sizeof(hid_config));
-    hid_config.vendor_id = 0x303A;  /* Espressif */
-    hid_config.product_id = 0x4001;
-    hid_config.version = 0x0100;
-    hid_config.device_name = "Touch Gamepad";
-    hid_config.manufacturer_name = "touch-gamepad";
+    hid_config.vendor_id = GAMEPAD_HID_VENDOR_ID;
+    hid_config.product_id = GAMEPAD_HID_PRODUCT_ID;
+    hid_config.version = GAMEPAD_HID_VERSION;
+    hid_config.device_name = GAMEPAD_HID_PRODUCT_NAME;
+    hid_config.manufacturer_name = GAMEPAD_HID_MANUFACTURER_NAME;
     hid_config.serial_number = "0001";
     hid_config.report_maps = report_maps;
     hid_config.report_maps_len = 1;
@@ -277,7 +296,7 @@ void ble_gamepad_send(const gamepad_report_t *report)
         return;
     }
 
-    esp_hidd_dev_input_set(s_hid_dev, 0, 0, (uint8_t *)report, sizeof(*report));
+    esp_hidd_dev_input_set(s_hid_dev, 0, GAMEPAD_HID_INPUT_REPORT_ID, (uint8_t *)report, sizeof(*report));
 }
 
 static void ble_gamepad_remove_all_bonds(void)
