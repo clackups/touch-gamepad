@@ -126,13 +126,13 @@ extern "C" {
  * Touch-to-display orientation. The image is rotated 180 degrees in software
  * (see axs_flush_full() in display.c) so that the panel reads upright with the
  * USB port at the top. The AXS15231B touch axes are mapped to match that
- * rotated frame: mirror_x aligns the horizontal axis with the flipped columns
- * and mirror_y aligns the vertical axis with the flipped rows. Without this the
- * touch and display run opposite (e.g. the lower-right corner would trigger the
- * upper-right button).
+ * rotated frame: mirror_y aligns the vertical axis with the flipped rows and
+ * mirror_x aligns the horizontal axis with the flipped columns. Without this the
+ * touch and display run opposite (e.g. tapping the right side would trigger the
+ * controls on the left side).
  */
 #define BOARD_TOUCH_SWAP_XY 0
-#define BOARD_TOUCH_MIRROR_X 0
+#define BOARD_TOUCH_MIRROR_X 1
 #define BOARD_TOUCH_MIRROR_Y 1
 
 /* On-board I2C devices that gate power and reset for the display and touch. */
