@@ -314,6 +314,12 @@ static void app_menu_save(void)
     ui_set_screen_updates(!s_config.disable_screen_updates);
     app_apply_two_finger();
     ui_set_zone_bindings(&s_config);
+    /*
+     * Redraw the status line so it reflects the current connection state after
+     * the menu closes; screen updates may have just been re-enabled while it was
+     * frozen, leaving a stale value.
+     */
+    ui_set_status(s_config.transport_mode, gamepad_backend_connected());
     if (s_config.transport_mode != previous_transport) {
         app_switch_transport();
     }
@@ -452,9 +458,23 @@ static void app_event_loop(void)
     app_touch_tracker_t tracker;
     memset(&tracker, 0, sizeof(tracker));
 
+    /*
+     * Remember the connection state last shown on the status line so it can be
+     * refreshed as soon as the backend connects or disconnects. Without this the
+     * label was only updated on finger release, so the screen could keep showing
+     * "waiting" long after a host had connected (and vice versa).
+     */
+    bool last_connected = gamepad_backend_connected();
+
     for (;;) {
         touch_gamepad_point_t points[TOUCHPAD_MAX_POINTS];
         const uint8_t count = touchpad_read(points);
+
+        const bool connected = gamepad_backend_connected();
+        if (connected != last_connected) {
+            last_connected = connected;
+            ui_set_status(s_config.transport_mode, connected);
+        }
 
         if (count > 0U) {
             if (!tracker.active) {
