@@ -56,6 +56,14 @@ static uint8_t s_menu_row_count = 0;
  */
 static bool s_updates_enabled = true;
 
+/*
+ * When false, tap zones display only their single (one-finger) assignment,
+ * centered; when true they show the one-finger action on the left and the
+ * two-finger action on the right. Set from the active configuration and board
+ * capability before the zone bindings are (re)drawn.
+ */
+static bool s_two_finger_enabled = true;
+
 /* Height in pixels of a single menu row. Roughly twice the previous single-line
  * item height so each row is a comfortable one-finger touch target. */
 #define UI_MENU_ROW_HEIGHT 48
@@ -119,11 +127,22 @@ static void ui_set_zone_bindings_locked(const touch_gamepad_config_t *config)
 {
     for (int i = 0; i < UI_TAP_ZONE_COUNT; ++i) {
         /* Each zone owns two bindings: one-finger (tap_buttons[zone*2]) shown on
-         * the left, two-finger (tap_buttons[zone*2 + 1]) shown on the right. */
+         * the left, two-finger (tap_buttons[zone*2 + 1]) shown on the right.
+         * When two-finger input is disabled only the one-finger assignment is
+         * drawn, centered in the zone. */
         const uint8_t one = config->tap_buttons[(i * 2)];
         const uint8_t two = config->tap_buttons[(i * 2) + 1];
         lv_label_set_text(s_zone_labels_one[i], touch_gamepad_button_label(one));
-        lv_label_set_text(s_zone_labels_two[i], touch_gamepad_button_label(two));
+
+        if (s_two_finger_enabled) {
+            lv_label_set_text(s_zone_labels_two[i], touch_gamepad_button_label(two));
+            lv_obj_clear_flag(s_zone_labels_two[i], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_align(s_zone_labels_one[i], LV_ALIGN_LEFT_MID, 8, 0);
+            lv_obj_align(s_zone_labels_two[i], LV_ALIGN_RIGHT_MID, -8, 0);
+        } else {
+            lv_obj_add_flag(s_zone_labels_two[i], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_align(s_zone_labels_one[i], LV_ALIGN_CENTER, 0, 0);
+        }
     }
 }
 
@@ -263,6 +282,11 @@ void ui_set_zone_bindings(const touch_gamepad_config_t *config)
     }
     ui_set_zone_bindings_locked(config);
     display_unlock();
+}
+
+void ui_set_two_finger_enabled(bool enabled)
+{
+    s_two_finger_enabled = enabled;
 }
 
 void ui_show_joystick(int16_t delta_x, int16_t delta_y)

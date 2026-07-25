@@ -7,10 +7,12 @@ emulate a BLE or USB gamepad.
 
 ## Current board presets
 
-- Guition ESP32-S3-4848S040: BLE only (validated, primary target)
-- Waveshare ESP32-S3-Touch-LCD-4: BLE or USB (untested and unreliable; the
-  reference unit does not run even the official Waveshare demos, so treat this
-  preset as experimental)
+- Guition ESP32-S3-4848S040: BLE only (validated, primary target). 480x480
+  ST7701 RGB panel with a GT911 touch controller.
+- Waveshare ESP32-S3-Touch-LCD-3.5B: BLE or USB (untested on hardware). 320x480
+  AXS15231B panel driven over QSPI in portrait orientation, with an AXS15231B
+  touch controller, an AXP2101 PMIC and a TCA9554 I/O expander on the shared
+  touch I2C bus.
 
 ## Source layout
 
@@ -18,8 +20,10 @@ emulate a BLE or USB gamepad.
 - `main/touch_gamepad.c` / `main/touch_gamepad.h`: board presets, gesture engine,
   menu state machine, and NVS-backed configuration.
 - `main/boards.h`: per-board display and touch pin assignments.
-- `main/display.c` / `main/display.h`: ST7701 RGB panel and LVGL port bring-up.
-- `main/touchpad.c` / `main/touchpad.h`: GT911 touch controller wrapper.
+- `main/display.c` / `main/display.h`: panel and LVGL port bring-up (ST7701 RGB
+  on Guition, AXS15231B QSPI on Waveshare 3.5B).
+- `main/touchpad.c` / `main/touchpad.h`: touch controller wrapper (GT911 on
+  Guition, AXS15231B on Waveshare 3.5B).
 - `main/ui.c` / `main/ui.h`: LVGL tap zones, slide surface, menu and mapping UI.
 - `main/gamepad_hid.h`: shared HID report descriptor and report struct.
 - `main/gamepad_backend.c` / `main/gamepad_backend.h`: transport dispatcher.
@@ -53,8 +57,9 @@ emulate a BLE or USB gamepad.
   screen so every row remains reachable.
 - Store runtime configuration in NVS so gesture mappings and theme changes
   survive a reboot.
-- Both boards use a 480x480 ST7701 RGB panel and a GT911 touch controller; keep
-  the shared HID report descriptor identical across the BLE and USB transports.
+- The two boards use different display and touch controllers (see the board
+  presets above); keep the shared HID report descriptor identical across the BLE
+  and USB transports regardless of board.
 - Only compile the USB backend when the board exposes a USB device port
   (`CONFIG_TOUCH_GAMEPAD_ENABLE_USB`).
 

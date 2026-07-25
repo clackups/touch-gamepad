@@ -11,7 +11,7 @@
 
 #define TOUCH_GAMEPAD_NVS_NAMESPACE "touchgp"
 #define TOUCH_GAMEPAD_NVS_KEY "config"
-#define TOUCH_GAMEPAD_CONFIG_VERSION 2U
+#define TOUCH_GAMEPAD_CONFIG_VERSION 3U
 #define TOUCH_GAMEPAD_TAP_DISTANCE_LIMIT 32
 #define TOUCH_GAMEPAD_SLIDE_DISTANCE_MINIMUM 24
 #define TOUCH_GAMEPAD_TAP_DISTANCE_LIMIT_SQUARED (TOUCH_GAMEPAD_TAP_DISTANCE_LIMIT * TOUCH_GAMEPAD_TAP_DISTANCE_LIMIT)
@@ -35,6 +35,7 @@ typedef struct {
     uint8_t tap_buttons[TOUCH_GAMEPAD_TAP_BINDING_COUNT];
     touch_gamepad_axis_binding_t joystick_slide;
     bool disable_screen_updates;
+    bool disable_two_finger;
 } touch_gamepad_persisted_config_t;
 
 static const uint8_t s_default_tap_buttons[TOUCH_GAMEPAD_TAP_BINDING_COUNT] = {
@@ -58,21 +59,23 @@ static const char *const s_button_labels[] = {
 
 #define TOUCH_GAMEPAD_BUTTON_LABEL_COUNT ((uint8_t)(sizeof(s_button_labels) / sizeof(s_button_labels[0])))
 
-#if CONFIG_TOUCH_GAMEPAD_BOARD_GUITION
+#if CONFIG_TOUCH_GAMEPAD_BOARD_GUITION4848S040
 static const touch_gamepad_board_preset_t s_guition_preset = {
     .board_name = "Guition ESP32-S3-4848S040",
     .supports_usb = false,
+    .supports_multitouch = true,
     .screen_width = CONFIG_TOUCH_GAMEPAD_SCREEN_WIDTH,
     .screen_height = CONFIG_TOUCH_GAMEPAD_SCREEN_HEIGHT,
     .default_transport = TOUCH_GAMEPAD_TRANSPORT_BLE,
 };
 #else
 static const touch_gamepad_board_preset_t s_waveshare_preset = {
-    .board_name = "Waveshare ESP32-S3-Touch-LCD-4",
+    .board_name = "Waveshare ESP32-S3-Touch-LCD-3.5B",
     .supports_usb = true,
+    .supports_multitouch = true,
     .screen_width = CONFIG_TOUCH_GAMEPAD_SCREEN_WIDTH,
     .screen_height = CONFIG_TOUCH_GAMEPAD_SCREEN_HEIGHT,
-    .default_transport = TOUCH_GAMEPAD_TRANSPORT_USB,
+    .default_transport = TOUCH_GAMEPAD_TRANSPORT_BLE,
 };
 #endif
 
@@ -167,6 +170,7 @@ static void touch_gamepad_copy_persisted_to_runtime(const touch_gamepad_persiste
     memcpy(config->tap_buttons, persisted->tap_buttons, sizeof(config->tap_buttons));
     config->joystick_slide = persisted->joystick_slide;
     config->disable_screen_updates = persisted->disable_screen_updates;
+    config->disable_two_finger = persisted->disable_two_finger;
     config->repair_requested = false;
 }
 
@@ -180,6 +184,7 @@ static void touch_gamepad_copy_runtime_to_persisted(const touch_gamepad_config_t
     memcpy(persisted->tap_buttons, config->tap_buttons, sizeof(config->tap_buttons));
     persisted->joystick_slide = config->joystick_slide;
     persisted->disable_screen_updates = config->disable_screen_updates;
+    persisted->disable_two_finger = config->disable_two_finger;
 }
 
 static void touch_gamepad_sanitize_config(touch_gamepad_config_t *config)
@@ -219,7 +224,7 @@ static void touch_gamepad_sanitize_config(touch_gamepad_config_t *config)
 
 const touch_gamepad_board_preset_t *touch_gamepad_get_board_preset(void)
 {
-#if CONFIG_TOUCH_GAMEPAD_BOARD_GUITION
+#if CONFIG_TOUCH_GAMEPAD_BOARD_GUITION4848S040
     return &s_guition_preset;
 #else
     return &s_waveshare_preset;
@@ -241,6 +246,12 @@ int16_t touch_gamepad_tap_area_height(const touch_gamepad_board_preset_t *preset
 const char *touch_gamepad_theme_name(touch_gamepad_theme_t theme)
 {
     return (theme == TOUCH_GAMEPAD_THEME_GREEN_ON_BLACK) ? "green-on-black" : "blue-on-black";
+}
+
+bool touch_gamepad_two_finger_active(const touch_gamepad_config_t *config,
+                                     const touch_gamepad_board_preset_t *preset)
+{
+    return preset->supports_multitouch && !config->disable_two_finger;
 }
 
 /* Axis names indexed by the low two bits of an axis binding. */
@@ -308,6 +319,7 @@ void touch_gamepad_config_set_defaults(touch_gamepad_config_t *config)
     config->joystick_slide.axis_x = 0;
     config->joystick_slide.axis_y = 1;
     config->disable_screen_updates = false;
+    config->disable_two_finger = false;
     config->repair_requested = false;
 }
 
@@ -445,23 +457,68 @@ bool touch_gamepad_detect_gesture(touch_gamepad_gesture_state_t *state,
  * choices followed by Save/Cancel; the mapping sub-screen lists the eight tap
  * bindings, both slide axis pairs, then Save/Cancel.
  */
+/*
+ * The main configuration screen is built from an ordered list of logical row
+ * ids so a row can be omitted on boards that lack a feature (for example the
+ * two-finger toggle is hidden on single-finger-only boards). build and tap both
+ * derive the same ordering from touch_gamepad_main_menu_layout() so a visible
+ * row index always maps back to the correct logical id.
+ */
 enum {
-    TOUCH_GAMEPAD_MAIN_ROW_TRANSPORT = 0,
-    TOUCH_GAMEPAD_MAIN_ROW_THEME,
-    TOUCH_GAMEPAD_MAIN_ROW_SCREEN_UPDATES,
-    TOUCH_GAMEPAD_MAIN_ROW_MAPPING,
-    TOUCH_GAMEPAD_MAIN_ROW_REPAIR,
-    TOUCH_GAMEPAD_MAIN_ROW_SAVE,
-    TOUCH_GAMEPAD_MAIN_ROW_CANCEL,
-    TOUCH_GAMEPAD_MAIN_ROW_COUNT,
+    TOUCH_GAMEPAD_MAIN_ID_TRANSPORT = 0,
+    TOUCH_GAMEPAD_MAIN_ID_THEME,
+    TOUCH_GAMEPAD_MAIN_ID_SCREEN_UPDATES,
+    TOUCH_GAMEPAD_MAIN_ID_TWO_FINGER,
+    TOUCH_GAMEPAD_MAIN_ID_MAPPING,
+    TOUCH_GAMEPAD_MAIN_ID_REPAIR,
+    TOUCH_GAMEPAD_MAIN_ID_RESET,
+    TOUCH_GAMEPAD_MAIN_ID_SAVE,
+    TOUCH_GAMEPAD_MAIN_ID_CANCEL,
 };
 
-enum {
-    TOUCH_GAMEPAD_MAPPING_ROW_SLIDE = TOUCH_GAMEPAD_TAP_BINDING_COUNT,
-    TOUCH_GAMEPAD_MAPPING_ROW_SAVE,
-    TOUCH_GAMEPAD_MAPPING_ROW_CANCEL,
-    TOUCH_GAMEPAD_MAPPING_ROW_COUNT,
-};
+static uint8_t touch_gamepad_main_menu_layout(const touch_gamepad_board_preset_t *preset,
+                                              uint8_t ids[TOUCH_GAMEPAD_MENU_MAX_ROWS])
+{
+    uint8_t n = 0;
+
+    ids[n++] = TOUCH_GAMEPAD_MAIN_ID_TRANSPORT;
+    ids[n++] = TOUCH_GAMEPAD_MAIN_ID_THEME;
+    ids[n++] = TOUCH_GAMEPAD_MAIN_ID_SCREEN_UPDATES;
+    if (preset->supports_multitouch) {
+        ids[n++] = TOUCH_GAMEPAD_MAIN_ID_TWO_FINGER;
+    }
+    ids[n++] = TOUCH_GAMEPAD_MAIN_ID_MAPPING;
+    ids[n++] = TOUCH_GAMEPAD_MAIN_ID_REPAIR;
+    ids[n++] = TOUCH_GAMEPAD_MAIN_ID_RESET;
+    ids[n++] = TOUCH_GAMEPAD_MAIN_ID_SAVE;
+    ids[n++] = TOUCH_GAMEPAD_MAIN_ID_CANCEL;
+
+    return n;
+}
+
+/*
+ * Mapping sub-screen row layout. The leading rows are the per-zone button
+ * bindings (eight when two-finger is active, one per zone otherwise), followed
+ * by the joystick axes choice and the Save/Cancel actions.
+ */
+static uint8_t touch_gamepad_mapping_tap_rows(const touch_gamepad_config_t *config,
+                                              const touch_gamepad_board_preset_t *preset)
+{
+    return touch_gamepad_two_finger_active(config, preset)
+               ? (uint8_t)TOUCH_GAMEPAD_TAP_BINDING_COUNT
+               : (uint8_t)(TOUCH_GAMEPAD_TAP_BINDING_COUNT / 2U);
+}
+
+static uint8_t touch_gamepad_mapping_binding_index(const touch_gamepad_config_t *config,
+                                                   const touch_gamepad_board_preset_t *preset,
+                                                   uint8_t visible_row)
+{
+    /* With two-finger active every binding has its own row; otherwise only the
+     * one-finger bindings (even indices) are exposed, one per zone. */
+    return touch_gamepad_two_finger_active(config, preset)
+               ? visible_row
+               : (uint8_t)(visible_row * 2U);
+}
 
 void touch_gamepad_menu_init(touch_gamepad_menu_state_t *menu_state)
 {
@@ -477,89 +534,141 @@ void touch_gamepad_menu_open(touch_gamepad_menu_state_t *menu_state)
     menu_state->selected = 0U;
 }
 
-uint8_t touch_gamepad_menu_row_count(const touch_gamepad_menu_state_t *menu_state)
+uint8_t touch_gamepad_menu_row_count(const touch_gamepad_menu_state_t *menu_state,
+                                     const touch_gamepad_config_t *config,
+                                     const touch_gamepad_board_preset_t *preset)
 {
-    return (menu_state->screen == TOUCH_GAMEPAD_MENU_SCREEN_MAPPING)
-               ? (uint8_t)TOUCH_GAMEPAD_MAPPING_ROW_COUNT
-               : (uint8_t)TOUCH_GAMEPAD_MAIN_ROW_COUNT;
+    if (menu_state->screen == TOUCH_GAMEPAD_MENU_SCREEN_MAPPING) {
+        return (uint8_t)(touch_gamepad_mapping_tap_rows(config, preset) + 3U);
+    }
+
+    uint8_t ids[TOUCH_GAMEPAD_MENU_MAX_ROWS];
+    return touch_gamepad_main_menu_layout(preset, ids);
+}
+
+static void touch_gamepad_fill_main_row(uint8_t id,
+                                        const touch_gamepad_config_t *config,
+                                        const touch_gamepad_board_preset_t *preset,
+                                        touch_gamepad_menu_row_t *row)
+{
+    switch (id) {
+    case TOUCH_GAMEPAD_MAIN_ID_TRANSPORT:
+        snprintf(row->label, TOUCH_GAMEPAD_MENU_LABEL_LENGTH, "Transport");
+        snprintf(row->value, TOUCH_GAMEPAD_MENU_VALUE_LENGTH, "%s%s",
+                 touch_gamepad_transport_name(config->transport_mode),
+                 preset->supports_usb ? "" : " (fixed)");
+        row->kind = preset->supports_usb ? TOUCH_GAMEPAD_MENU_ROW_CHOICE : TOUCH_GAMEPAD_MENU_ROW_ACTION;
+        break;
+    case TOUCH_GAMEPAD_MAIN_ID_THEME:
+        snprintf(row->label, TOUCH_GAMEPAD_MENU_LABEL_LENGTH, "Color theme");
+        snprintf(row->value, TOUCH_GAMEPAD_MENU_VALUE_LENGTH, "%s",
+                 config->theme == TOUCH_GAMEPAD_THEME_GREEN_ON_BLACK ? "green" : "blue");
+        row->kind = TOUCH_GAMEPAD_MENU_ROW_CHOICE;
+        break;
+    case TOUCH_GAMEPAD_MAIN_ID_SCREEN_UPDATES:
+        snprintf(row->label, TOUCH_GAMEPAD_MENU_LABEL_LENGTH, "Screen updates");
+        snprintf(row->value, TOUCH_GAMEPAD_MENU_VALUE_LENGTH, "%s",
+                 config->disable_screen_updates ? "off" : "on");
+        row->kind = TOUCH_GAMEPAD_MENU_ROW_CHOICE;
+        break;
+    case TOUCH_GAMEPAD_MAIN_ID_TWO_FINGER:
+        snprintf(row->label, TOUCH_GAMEPAD_MENU_LABEL_LENGTH, "Two-finger");
+        snprintf(row->value, TOUCH_GAMEPAD_MENU_VALUE_LENGTH, "%s",
+                 config->disable_two_finger ? "off" : "on");
+        row->kind = TOUCH_GAMEPAD_MENU_ROW_CHOICE;
+        break;
+    case TOUCH_GAMEPAD_MAIN_ID_MAPPING:
+        snprintf(row->label, TOUCH_GAMEPAD_MENU_LABEL_LENGTH, "Buttons and axes");
+        snprintf(row->value, TOUCH_GAMEPAD_MENU_VALUE_LENGTH, "tap to edit");
+        row->kind = TOUCH_GAMEPAD_MENU_ROW_ACTION;
+        break;
+    case TOUCH_GAMEPAD_MAIN_ID_REPAIR:
+        snprintf(row->label, TOUCH_GAMEPAD_MENU_LABEL_LENGTH, "BLE pairing reset");
+        snprintf(row->value, TOUCH_GAMEPAD_MENU_VALUE_LENGTH, "%s",
+                 config->transport_mode == TOUCH_GAMEPAD_TRANSPORT_BLE ? "tap to re-pair" : "BLE only");
+        row->kind = TOUCH_GAMEPAD_MENU_ROW_ACTION;
+        break;
+    case TOUCH_GAMEPAD_MAIN_ID_RESET:
+        snprintf(row->label, TOUCH_GAMEPAD_MENU_LABEL_LENGTH, "Reset to defaults");
+        snprintf(row->value, TOUCH_GAMEPAD_MENU_VALUE_LENGTH, "tap to reset");
+        row->kind = TOUCH_GAMEPAD_MENU_ROW_ACTION;
+        break;
+    case TOUCH_GAMEPAD_MAIN_ID_SAVE:
+        snprintf(row->label, TOUCH_GAMEPAD_MENU_LABEL_LENGTH, "Save");
+        row->value[0] = '\0';
+        row->kind = TOUCH_GAMEPAD_MENU_ROW_ACTION;
+        break;
+    case TOUCH_GAMEPAD_MAIN_ID_CANCEL:
+    default:
+        snprintf(row->label, TOUCH_GAMEPAD_MENU_LABEL_LENGTH, "Cancel");
+        row->value[0] = '\0';
+        row->kind = TOUCH_GAMEPAD_MENU_ROW_ACTION;
+        break;
+    }
 }
 
 static void touch_gamepad_menu_build_main_view(const touch_gamepad_config_t *config,
                                                const touch_gamepad_board_preset_t *preset,
                                                touch_gamepad_menu_view_t *view)
 {
+    uint8_t ids[TOUCH_GAMEPAD_MENU_MAX_ROWS];
+    const uint8_t count = touch_gamepad_main_menu_layout(preset, ids);
+
     snprintf(view->title, sizeof(view->title), "Configuration");
-    view->count = (uint8_t)TOUCH_GAMEPAD_MAIN_ROW_COUNT;
+    view->count = count;
 
-    snprintf(view->rows[TOUCH_GAMEPAD_MAIN_ROW_TRANSPORT].label, TOUCH_GAMEPAD_MENU_LABEL_LENGTH, "Transport");
-    snprintf(view->rows[TOUCH_GAMEPAD_MAIN_ROW_TRANSPORT].value, TOUCH_GAMEPAD_MENU_VALUE_LENGTH, "%s%s",
-             touch_gamepad_transport_name(config->transport_mode),
-             preset->supports_usb ? "" : " (fixed)");
-    view->rows[TOUCH_GAMEPAD_MAIN_ROW_TRANSPORT].kind =
-        preset->supports_usb ? TOUCH_GAMEPAD_MENU_ROW_CHOICE : TOUCH_GAMEPAD_MENU_ROW_ACTION;
-
-    snprintf(view->rows[TOUCH_GAMEPAD_MAIN_ROW_THEME].label, TOUCH_GAMEPAD_MENU_LABEL_LENGTH, "Color theme");
-    snprintf(view->rows[TOUCH_GAMEPAD_MAIN_ROW_THEME].value, TOUCH_GAMEPAD_MENU_VALUE_LENGTH, "%s",
-             config->theme == TOUCH_GAMEPAD_THEME_GREEN_ON_BLACK ? "green" : "blue");
-    view->rows[TOUCH_GAMEPAD_MAIN_ROW_THEME].kind = TOUCH_GAMEPAD_MENU_ROW_CHOICE;
-
-    snprintf(view->rows[TOUCH_GAMEPAD_MAIN_ROW_SCREEN_UPDATES].label, TOUCH_GAMEPAD_MENU_LABEL_LENGTH, "Screen updates");
-    snprintf(view->rows[TOUCH_GAMEPAD_MAIN_ROW_SCREEN_UPDATES].value, TOUCH_GAMEPAD_MENU_VALUE_LENGTH, "%s",
-             config->disable_screen_updates ? "off" : "on");
-    view->rows[TOUCH_GAMEPAD_MAIN_ROW_SCREEN_UPDATES].kind = TOUCH_GAMEPAD_MENU_ROW_CHOICE;
-
-    snprintf(view->rows[TOUCH_GAMEPAD_MAIN_ROW_MAPPING].label, TOUCH_GAMEPAD_MENU_LABEL_LENGTH, "Buttons and axes");
-    snprintf(view->rows[TOUCH_GAMEPAD_MAIN_ROW_MAPPING].value, TOUCH_GAMEPAD_MENU_VALUE_LENGTH, "tap to edit");
-    view->rows[TOUCH_GAMEPAD_MAIN_ROW_MAPPING].kind = TOUCH_GAMEPAD_MENU_ROW_ACTION;
-
-    snprintf(view->rows[TOUCH_GAMEPAD_MAIN_ROW_REPAIR].label, TOUCH_GAMEPAD_MENU_LABEL_LENGTH, "BLE pairing reset");
-    snprintf(view->rows[TOUCH_GAMEPAD_MAIN_ROW_REPAIR].value, TOUCH_GAMEPAD_MENU_VALUE_LENGTH, "%s",
-             config->transport_mode == TOUCH_GAMEPAD_TRANSPORT_BLE ? "tap to re-pair" : "BLE only");
-    view->rows[TOUCH_GAMEPAD_MAIN_ROW_REPAIR].kind = TOUCH_GAMEPAD_MENU_ROW_ACTION;
-
-    snprintf(view->rows[TOUCH_GAMEPAD_MAIN_ROW_SAVE].label, TOUCH_GAMEPAD_MENU_LABEL_LENGTH, "Save");
-    view->rows[TOUCH_GAMEPAD_MAIN_ROW_SAVE].value[0] = '\0';
-    view->rows[TOUCH_GAMEPAD_MAIN_ROW_SAVE].kind = TOUCH_GAMEPAD_MENU_ROW_ACTION;
-
-    snprintf(view->rows[TOUCH_GAMEPAD_MAIN_ROW_CANCEL].label, TOUCH_GAMEPAD_MENU_LABEL_LENGTH, "Cancel");
-    view->rows[TOUCH_GAMEPAD_MAIN_ROW_CANCEL].value[0] = '\0';
-    view->rows[TOUCH_GAMEPAD_MAIN_ROW_CANCEL].kind = TOUCH_GAMEPAD_MENU_ROW_ACTION;
+    for (uint8_t i = 0; i < count; ++i) {
+        touch_gamepad_fill_main_row(ids[i], config, preset, &view->rows[i]);
+    }
 }
 
 static void touch_gamepad_menu_build_mapping_view(const touch_gamepad_config_t *config,
+                                                  const touch_gamepad_board_preset_t *preset,
                                                   touch_gamepad_menu_view_t *view)
 {
-    snprintf(view->title, sizeof(view->title), "Buttons and axes");
-    view->count = (uint8_t)TOUCH_GAMEPAD_MAPPING_ROW_COUNT;
+    const bool two_finger = touch_gamepad_two_finger_active(config, preset);
+    const uint8_t tap_rows = touch_gamepad_mapping_tap_rows(config, preset);
+    const uint8_t slide_row = tap_rows;
+    const uint8_t save_row = (uint8_t)(tap_rows + 1U);
+    const uint8_t cancel_row = (uint8_t)(tap_rows + 2U);
 
-    for (uint8_t i = 0; i < TOUCH_GAMEPAD_TAP_BINDING_COUNT; ++i) {
-        const uint8_t zone = (uint8_t)(i / 2U);
-        const uint8_t finger_count = (uint8_t)((i % 2U) + 1U);
-        uint8_t button = config->tap_buttons[i];
+    snprintf(view->title, sizeof(view->title), "Buttons and axes");
+    view->count = (uint8_t)(tap_rows + 3U);
+
+    for (uint8_t i = 0; i < tap_rows; ++i) {
+        const uint8_t binding = touch_gamepad_mapping_binding_index(config, preset, i);
+        const uint8_t zone = (uint8_t)(binding / 2U);
+        uint8_t button = config->tap_buttons[binding];
 
         if (button >= TOUCH_GAMEPAD_BUTTON_LABEL_COUNT) {
-            button = s_default_tap_buttons[i];
+            button = s_default_tap_buttons[binding];
         }
 
-        snprintf(view->rows[i].label, TOUCH_GAMEPAD_MENU_LABEL_LENGTH, "Zone %u %u-finger",
-                 (unsigned)(zone + 1U), (unsigned)finger_count);
+        if (two_finger) {
+            const uint8_t finger_count = (uint8_t)((binding % 2U) + 1U);
+            snprintf(view->rows[i].label, TOUCH_GAMEPAD_MENU_LABEL_LENGTH, "Zone %u %u-finger",
+                     (unsigned)(zone + 1U), (unsigned)finger_count);
+        } else {
+            snprintf(view->rows[i].label, TOUCH_GAMEPAD_MENU_LABEL_LENGTH, "Zone %u",
+                     (unsigned)(zone + 1U));
+        }
         snprintf(view->rows[i].value, TOUCH_GAMEPAD_MENU_VALUE_LENGTH, "%s", s_button_labels[button]);
         view->rows[i].kind = TOUCH_GAMEPAD_MENU_ROW_CHOICE;
     }
 
-    snprintf(view->rows[TOUCH_GAMEPAD_MAPPING_ROW_SLIDE].label, TOUCH_GAMEPAD_MENU_LABEL_LENGTH, "Joystick axes");
+    snprintf(view->rows[slide_row].label, TOUCH_GAMEPAD_MENU_LABEL_LENGTH, "Joystick axes");
     touch_gamepad_format_axis_pair(&config->joystick_slide,
-                                   view->rows[TOUCH_GAMEPAD_MAPPING_ROW_SLIDE].value,
+                                   view->rows[slide_row].value,
                                    TOUCH_GAMEPAD_MENU_VALUE_LENGTH);
-    view->rows[TOUCH_GAMEPAD_MAPPING_ROW_SLIDE].kind = TOUCH_GAMEPAD_MENU_ROW_CHOICE;
+    view->rows[slide_row].kind = TOUCH_GAMEPAD_MENU_ROW_CHOICE;
 
-    snprintf(view->rows[TOUCH_GAMEPAD_MAPPING_ROW_SAVE].label, TOUCH_GAMEPAD_MENU_LABEL_LENGTH, "Save");
-    view->rows[TOUCH_GAMEPAD_MAPPING_ROW_SAVE].value[0] = '\0';
-    view->rows[TOUCH_GAMEPAD_MAPPING_ROW_SAVE].kind = TOUCH_GAMEPAD_MENU_ROW_ACTION;
+    snprintf(view->rows[save_row].label, TOUCH_GAMEPAD_MENU_LABEL_LENGTH, "Save");
+    view->rows[save_row].value[0] = '\0';
+    view->rows[save_row].kind = TOUCH_GAMEPAD_MENU_ROW_ACTION;
 
-    snprintf(view->rows[TOUCH_GAMEPAD_MAPPING_ROW_CANCEL].label, TOUCH_GAMEPAD_MENU_LABEL_LENGTH, "Cancel");
-    view->rows[TOUCH_GAMEPAD_MAPPING_ROW_CANCEL].value[0] = '\0';
-    view->rows[TOUCH_GAMEPAD_MAPPING_ROW_CANCEL].kind = TOUCH_GAMEPAD_MENU_ROW_ACTION;
+    snprintf(view->rows[cancel_row].label, TOUCH_GAMEPAD_MENU_LABEL_LENGTH, "Cancel");
+    view->rows[cancel_row].value[0] = '\0';
+    view->rows[cancel_row].kind = TOUCH_GAMEPAD_MENU_ROW_ACTION;
 }
 
 void touch_gamepad_menu_build_view(const touch_gamepad_menu_state_t *menu_state,
@@ -570,7 +679,7 @@ void touch_gamepad_menu_build_view(const touch_gamepad_menu_state_t *menu_state,
     memset(view, 0, sizeof(*view));
 
     if (menu_state->screen == TOUCH_GAMEPAD_MENU_SCREEN_MAPPING) {
-        touch_gamepad_menu_build_mapping_view(config, view);
+        touch_gamepad_menu_build_mapping_view(config, preset, view);
     } else {
         touch_gamepad_menu_build_main_view(config, preset, view);
     }
@@ -583,10 +692,17 @@ static touch_gamepad_menu_result_t touch_gamepad_menu_tap_main(touch_gamepad_men
                                                                const touch_gamepad_board_preset_t *preset,
                                                                uint8_t row)
 {
+    uint8_t ids[TOUCH_GAMEPAD_MENU_MAX_ROWS];
+    const uint8_t count = touch_gamepad_main_menu_layout(preset, ids);
+
     (void)menu_state;
 
-    switch (row) {
-    case TOUCH_GAMEPAD_MAIN_ROW_TRANSPORT:
+    if (row >= count) {
+        return TOUCH_GAMEPAD_MENU_RESULT_NONE;
+    }
+
+    switch (ids[row]) {
+    case TOUCH_GAMEPAD_MAIN_ID_TRANSPORT:
         if (preset->supports_usb) {
             config->transport_mode = (config->transport_mode == TOUCH_GAMEPAD_TRANSPORT_BLE)
                                          ? TOUCH_GAMEPAD_TRANSPORT_USB
@@ -594,21 +710,27 @@ static touch_gamepad_menu_result_t touch_gamepad_menu_tap_main(touch_gamepad_men
             return TOUCH_GAMEPAD_MENU_RESULT_CHANGED;
         }
         return TOUCH_GAMEPAD_MENU_RESULT_NONE;
-    case TOUCH_GAMEPAD_MAIN_ROW_THEME:
+    case TOUCH_GAMEPAD_MAIN_ID_THEME:
         config->theme = (config->theme == TOUCH_GAMEPAD_THEME_BLUE_ON_BLACK)
                             ? TOUCH_GAMEPAD_THEME_GREEN_ON_BLACK
                             : TOUCH_GAMEPAD_THEME_BLUE_ON_BLACK;
         return TOUCH_GAMEPAD_MENU_RESULT_THEME_CHANGED;
-    case TOUCH_GAMEPAD_MAIN_ROW_SCREEN_UPDATES:
+    case TOUCH_GAMEPAD_MAIN_ID_SCREEN_UPDATES:
         config->disable_screen_updates = !config->disable_screen_updates;
         return TOUCH_GAMEPAD_MENU_RESULT_CHANGED;
-    case TOUCH_GAMEPAD_MAIN_ROW_MAPPING:
+    case TOUCH_GAMEPAD_MAIN_ID_TWO_FINGER:
+        config->disable_two_finger = !config->disable_two_finger;
+        return TOUCH_GAMEPAD_MENU_RESULT_CHANGED;
+    case TOUCH_GAMEPAD_MAIN_ID_MAPPING:
         return TOUCH_GAMEPAD_MENU_RESULT_OPEN_MAPPING;
-    case TOUCH_GAMEPAD_MAIN_ROW_REPAIR:
+    case TOUCH_GAMEPAD_MAIN_ID_REPAIR:
         return TOUCH_GAMEPAD_MENU_RESULT_REPAIR;
-    case TOUCH_GAMEPAD_MAIN_ROW_SAVE:
+    case TOUCH_GAMEPAD_MAIN_ID_RESET:
+        touch_gamepad_config_set_defaults(config);
+        return TOUCH_GAMEPAD_MENU_RESULT_RESET_DEFAULTS;
+    case TOUCH_GAMEPAD_MAIN_ID_SAVE:
         return TOUCH_GAMEPAD_MENU_RESULT_SAVE;
-    case TOUCH_GAMEPAD_MAIN_ROW_CANCEL:
+    case TOUCH_GAMEPAD_MAIN_ID_CANCEL:
         return TOUCH_GAMEPAD_MENU_RESULT_CANCEL;
     default:
         return TOUCH_GAMEPAD_MENU_RESULT_NONE;
@@ -616,35 +738,38 @@ static touch_gamepad_menu_result_t touch_gamepad_menu_tap_main(touch_gamepad_men
 }
 
 static touch_gamepad_menu_result_t touch_gamepad_menu_tap_mapping(touch_gamepad_config_t *config,
+                                                                  const touch_gamepad_board_preset_t *preset,
                                                                   uint8_t row,
                                                                   int8_t direction)
 {
     const int8_t step = (direction < 0) ? -1 : 1;
+    const uint8_t tap_rows = touch_gamepad_mapping_tap_rows(config, preset);
 
-    if (row < TOUCH_GAMEPAD_TAP_BINDING_COUNT) {
+    if (row < tap_rows) {
         const uint8_t count = TOUCH_GAMEPAD_BUTTON_LABEL_COUNT;
-        uint8_t button = config->tap_buttons[row];
+        const uint8_t binding = touch_gamepad_mapping_binding_index(config, preset, row);
+        uint8_t button = config->tap_buttons[binding];
 
         if (button >= count) {
-            button = s_default_tap_buttons[row];
+            button = s_default_tap_buttons[binding];
         }
         button = (step < 0) ? (uint8_t)((button + count - 1U) % count)
                             : (uint8_t)((button + 1U) % count);
-        config->tap_buttons[row] = button;
+        config->tap_buttons[binding] = button;
         return TOUCH_GAMEPAD_MENU_RESULT_CHANGED;
     }
 
-    switch (row) {
-    case TOUCH_GAMEPAD_MAPPING_ROW_SLIDE:
+    if (row == tap_rows) { /* joystick axes */
         touch_gamepad_rotate_axis_binding(&config->joystick_slide, step);
         return TOUCH_GAMEPAD_MENU_RESULT_CHANGED;
-    case TOUCH_GAMEPAD_MAPPING_ROW_SAVE:
-        return TOUCH_GAMEPAD_MENU_RESULT_SAVE;
-    case TOUCH_GAMEPAD_MAPPING_ROW_CANCEL:
-        return TOUCH_GAMEPAD_MENU_RESULT_CANCEL;
-    default:
-        return TOUCH_GAMEPAD_MENU_RESULT_NONE;
     }
+    if (row == (uint8_t)(tap_rows + 1U)) { /* Save */
+        return TOUCH_GAMEPAD_MENU_RESULT_SAVE;
+    }
+    if (row == (uint8_t)(tap_rows + 2U)) { /* Cancel */
+        return TOUCH_GAMEPAD_MENU_RESULT_CANCEL;
+    }
+    return TOUCH_GAMEPAD_MENU_RESULT_NONE;
 }
 
 touch_gamepad_menu_result_t touch_gamepad_menu_tap_row(touch_gamepad_menu_state_t *menu_state,
@@ -653,14 +778,14 @@ touch_gamepad_menu_result_t touch_gamepad_menu_tap_row(touch_gamepad_menu_state_
                                                        uint8_t row,
                                                        int8_t direction)
 {
-    if (!menu_state->open || (row >= touch_gamepad_menu_row_count(menu_state))) {
+    if (!menu_state->open || (row >= touch_gamepad_menu_row_count(menu_state, config, preset))) {
         return TOUCH_GAMEPAD_MENU_RESULT_NONE;
     }
 
     menu_state->selected = row;
 
     if (menu_state->screen == TOUCH_GAMEPAD_MENU_SCREEN_MAPPING) {
-        return touch_gamepad_menu_tap_mapping(config, row, direction);
+        return touch_gamepad_menu_tap_mapping(config, preset, row, direction);
     }
 
     return touch_gamepad_menu_tap_main(menu_state, config, preset, row);
@@ -717,6 +842,7 @@ void touch_gamepad_log_configuration(const touch_gamepad_config_t *config)
     ESP_LOGI(TAG, "Transport: %s", touch_gamepad_transport_name(config->transport_mode));
     ESP_LOGI(TAG, "Theme: %s", touch_gamepad_theme_name(config->theme));
     ESP_LOGI(TAG, "Screen updates: %s", config->disable_screen_updates ? "disabled" : "enabled");
+    ESP_LOGI(TAG, "Two-finger input: %s", config->disable_two_finger ? "disabled" : "enabled");
     ESP_LOGI(TAG, "Joystick slide axes: %d,%d", snapshot.joystick_slide.axis_x, snapshot.joystick_slide.axis_y);
 
     for (index = 0; index < TOUCH_GAMEPAD_TAP_BINDING_COUNT; ++index) {

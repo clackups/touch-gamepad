@@ -3,7 +3,7 @@
  *
  * Boot sequence:
  *   1. Initialize NVS and load the persisted configuration.
- *   2. Bring up the display, LVGL UI and GT911 touch controller.
+ *   2. Bring up the display, LVGL UI and the touch controller.
  *   3. Start the selected gamepad transport (BLE, or USB on capable boards).
  *   4. Poll touch input, turn completed gestures into gamepad reports, and open
  *      or drive the configuration menu on the unlock sequence.
@@ -74,6 +74,17 @@ static touch_gamepad_menu_state_t s_menu;
 static touch_gamepad_gesture_state_t s_gesture_state;
 static app_live_state_t s_live;
 static const touch_gamepad_board_preset_t *s_preset;
+/* Cached effective two-finger state (board supports it AND user enabled it).
+ * When false, a zone with any number of fingers presses its one-finger button. */
+static bool s_two_finger_active;
+
+/* Recompute the effective two-finger state from the active config and mirror it
+ * to the UI so the tap zones show the right assignments. */
+static void app_apply_two_finger(void)
+{
+    s_two_finger_active = touch_gamepad_two_finger_active(&s_config, s_preset);
+    ui_set_two_finger_enabled(s_two_finger_active);
+}
 
 /* Reset the live gameplay state so no zone or the joystick is considered held. */
 static void app_live_state_reset(void)
@@ -206,11 +217,18 @@ static void app_gameplay_update(const touch_gamepad_point_t *points, uint8_t cou
     bool changed = false;
 
     for (uint8_t zone = 0; zone < APP_TAP_ZONE_COUNT; ++zone) {
-        /* No finger: -1. One finger: binding 0. Two or more fingers: binding 1
-         * (the zone's two-finger button). */
-        const int8_t desired = (zone_fingers[zone] == 0U)
-                                   ? (int8_t)-1
-                                   : ((zone_fingers[zone] >= 2U) ? (int8_t)1 : (int8_t)0);
+        /* No finger: -1. With two-finger active, one finger selects binding 0 and
+         * two or more fingers select binding 1 (the zone's two-finger button).
+         * When two-finger input is disabled or unsupported, any finger count
+         * presses the zone's one-finger button (binding 0). */
+        int8_t desired;
+        if (zone_fingers[zone] == 0U) {
+            desired = -1;
+        } else if (s_two_finger_active && (zone_fingers[zone] >= 2U)) {
+            desired = 1;
+        } else {
+            desired = 0;
+        }
         const int8_t current = s_live.zone_binding[zone];
 
         if (desired != current) {
@@ -294,6 +312,7 @@ static void app_menu_save(void)
 
     ui_set_theme(s_config.theme);
     ui_set_screen_updates(!s_config.disable_screen_updates);
+    app_apply_two_finger();
     ui_set_zone_bindings(&s_config);
     if (s_config.transport_mode != previous_transport) {
         app_switch_transport();
@@ -319,6 +338,12 @@ static void app_handle_menu_result(touch_gamepad_menu_result_t result)
         ui_show_menu(&s_menu, &s_draft, s_preset);
         break;
     case TOUCH_GAMEPAD_MENU_RESULT_CHANGED:
+        ui_show_menu(&s_menu, &s_draft, s_preset);
+        break;
+    case TOUCH_GAMEPAD_MENU_RESULT_RESET_DEFAULTS:
+        /* The draft was reset to factory defaults; re-preview the default theme
+         * and redraw the (possibly reordered) menu rows. */
+        ui_set_theme(s_draft.theme);
         ui_show_menu(&s_menu, &s_draft, s_preset);
         break;
     case TOUCH_GAMEPAD_MENU_RESULT_OPEN_MAPPING:
@@ -506,6 +531,10 @@ void app_main(void)
     ESP_ERROR_CHECK(waveshare_board_bringup());
     ESP_ERROR_CHECK(display_init(NULL));
     ESP_ERROR_CHECK(ui_init(&s_config, s_preset));
+    /* Apply the effective two-finger state so the tap zones start with the
+     * correct one/two-finger label layout for this board and configuration. */
+    app_apply_two_finger();
+    ui_set_zone_bindings(&s_config);
     err = touchpad_init();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Touch init failed (%s); continuing without touch input",

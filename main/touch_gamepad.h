@@ -13,8 +13,8 @@ extern "C" {
 #define TOUCH_GAMEPAD_BUTTON_NAME_LENGTH 12
 
 typedef enum {
-    TOUCH_GAMEPAD_BOARD_GUITION = 0,
-    TOUCH_GAMEPAD_BOARD_WAVESHARE,
+    TOUCH_GAMEPAD_BOARD_GUITION4848S040 = 0,
+    TOUCH_GAMEPAD_BOARD_WAVESHARE_35B,
 } touch_gamepad_board_t;
 
 typedef enum {
@@ -43,6 +43,7 @@ typedef enum {
     TOUCH_GAMEPAD_MENU_RESULT_THEME_CHANGED, /* theme changed, re-render + preview */
     TOUCH_GAMEPAD_MENU_RESULT_OPEN_MAPPING,  /* enter the mapping sub-menu */
     TOUCH_GAMEPAD_MENU_RESULT_REPAIR,        /* start BLE pairing */
+    TOUCH_GAMEPAD_MENU_RESULT_RESET_DEFAULTS,/* draft reset to factory defaults */
     TOUCH_GAMEPAD_MENU_RESULT_SAVE,          /* Save item tapped */
     TOUCH_GAMEPAD_MENU_RESULT_CANCEL,        /* Cancel item tapped */
 } touch_gamepad_menu_result_t;
@@ -68,6 +69,7 @@ typedef struct {
 typedef struct {
     const char *board_name;
     bool supports_usb;
+    bool supports_multitouch; /* hardware can report two simultaneous fingers */
     uint16_t screen_width;
     uint16_t screen_height;
     touch_gamepad_transport_t default_transport;
@@ -84,6 +86,7 @@ typedef struct {
     uint8_t tap_buttons[TOUCH_GAMEPAD_TAP_BINDING_COUNT];
     touch_gamepad_axis_binding_t joystick_slide;
     bool disable_screen_updates;
+    bool disable_two_finger;
     bool repair_requested;
 } touch_gamepad_config_t;
 
@@ -146,6 +149,11 @@ int16_t touch_gamepad_tap_area_height(const touch_gamepad_board_preset_t *preset
 const char *touch_gamepad_transport_name(touch_gamepad_transport_t transport_mode);
 const char *touch_gamepad_theme_name(touch_gamepad_theme_t theme);
 
+/* True when two-finger tap bindings should be used and shown: the board must
+ * support multi-touch and the user must not have disabled two-finger input. */
+bool touch_gamepad_two_finger_active(const touch_gamepad_config_t *config,
+                                     const touch_gamepad_board_preset_t *preset);
+
 /* Number of assignable gamepad buttons and the label for a given button. */
 uint8_t touch_gamepad_button_count(void);
 const char *touch_gamepad_button_label(uint8_t button);
@@ -162,7 +170,9 @@ void touch_gamepad_menu_init(touch_gamepad_menu_state_t *menu_state);
 void touch_gamepad_menu_open(touch_gamepad_menu_state_t *menu_state);
 
 /* Number of rows on the menu screen the state currently points at. */
-uint8_t touch_gamepad_menu_row_count(const touch_gamepad_menu_state_t *menu_state);
+uint8_t touch_gamepad_menu_row_count(const touch_gamepad_menu_state_t *menu_state,
+                                     const touch_gamepad_config_t *config,
+                                     const touch_gamepad_board_preset_t *preset);
 
 /* Build the renderable view (title, rows, values) for the current menu screen
  * from the supplied (draft) configuration. */

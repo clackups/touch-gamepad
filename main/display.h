@@ -1,5 +1,7 @@
 /*
- * Display bring-up: ST7701 480x480 RGB panel plus the LVGL port.
+ * Display bring-up plus the LVGL port. The panel family depends on the board
+ * preset: ST7701 480x480 RGB on Guition, AXS15231B 320x480 QSPI on Waveshare
+ * 3.5B.
  *
  * ASCII only. See AGENTS.md.
  */

@@ -1,0 +1,13 @@
+# Waveshare ESP32-S3-Touch-LCD-3.5B overlay (BLE or USB).
+CONFIG_TOUCH_GAMEPAD_BOARD_WAVESHARE_35B=y
+
+# 320x480 AXS15231B panel driven in portrait orientation.
+CONFIG_TOUCH_GAMEPAD_SCREEN_WIDTH=320
+CONFIG_TOUCH_GAMEPAD_SCREEN_HEIGHT=480
+
+# Default to BLE; USB is also available and selectable from the menu.
+CONFIG_TOUCH_GAMEPAD_DEFAULT_TRANSPORT_BLE=y
+
+# TinyUSB HID interface for the USB gamepad backend.
+CONFIG_TOUCH_GAMEPAD_ENABLE_USB=y
+CONFIG_TINYUSB_HID_COUNT=1

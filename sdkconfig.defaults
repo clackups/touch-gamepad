@@ -7,7 +7,7 @@ CONFIG_IDF_TARGET="esp32s3"
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
 
-# Octal PSRAM holds the RGB panel framebuffers.
+# Octal PSRAM holds the LVGL draw buffers and panel framebuffers.
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_SPEED_80M=y
@@ -26,7 +26,7 @@ CONFIG_BT_CLASSIC_ENABLED=n
 # extended advertising API, which requires the BLE 5.0 feature set.
 CONFIG_BT_BLE_50_FEATURES_SUPPORTED=y
 
-# LVGL color depth matches the RGB565 panel.
+# LVGL color depth matches the RGB565 panels.
 CONFIG_LV_COLOR_DEPTH_16=y
 
 CONFIG_TOUCH_GAMEPAD_SCREEN_WIDTH=480
