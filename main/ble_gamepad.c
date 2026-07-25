@@ -167,7 +167,7 @@ static void ble_gamepad_gap_event(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_p
              * a fresh pairing instead of retrying the doomed encryption, which
              * breaks the loop.
              */
-            ESP_LOGW(TAG, "Bonding failed, reason 0x%x; dropping stale bond",
+            ESP_LOGW(TAG, "Bonding failed (reason 0x%x); removing bond to enable fresh pairing on next connection",
                      param->ble_security.auth_cmpl.fail_reason);
             esp_ble_remove_bond_device(param->ble_security.auth_cmpl.bd_addr);
         }
