@@ -105,6 +105,26 @@ esp_err_t touchpad_init(void)
 
 #elif defined(CONFIG_TOUCH_GAMEPAD_BOARD_WAVESHARE_35B)
 
+/*
+ * The AXS15231B panel supports two simultaneous touch points, but the bundled
+ * espressif/esp_lcd_axs15231b touch driver hardcodes its read to a single point
+ * (AXS_MAX_TOUCH_NUMBER == 1), so esp_lcd_touch_get_coordinates() never reports
+ * a second finger. To recover two-finger gestures the Waveshare read path talks
+ * to the controller directly through the panel IO handle and parses up to two
+ * points, then applies the board's swap/mirror orientation by hand (the
+ * esp_lcd_touch layer would otherwise do that inside get_coordinates()).
+ *
+ * Wire protocol (identical to the vendor driver, just with a larger point
+ * count): write an 11-byte read command carrying the requested byte length
+ * (N*6 + 2), then read that many bytes. Byte 1 is the reported finger count and
+ * each point occupies 6 bytes starting at offset 2: x = (b0 & 0x0F) << 8 | b1,
+ * y = (b2 & 0x0F) << 8 | b3.
+ */
+#define AXS_READ_POINTS TOUCHPAD_MAX_POINTS
+#define AXS_READ_LEN ((AXS_READ_POINTS * 6) + 2)
+
+static esp_lcd_panel_io_handle_t s_touch_io = NULL;
+
 esp_err_t touchpad_init(void)
 {
     i2c_master_bus_handle_t bus_handle = NULL;
@@ -132,13 +152,75 @@ esp_err_t touchpad_init(void)
         },
     };
     ESP_RETURN_ON_ERROR(esp_lcd_touch_new_i2c_axs15231b(io_handle, &touch_config, &s_touch), TAG, "axs15231b");
+    /* Keep the IO handle for the direct two-point read used by touchpad_read. */
+    s_touch_io = io_handle;
 
     ESP_LOGI(TAG, "AXS15231B touch ready");
     return ESP_OK;
 }
 
+static void touchpad_axs_orient(uint16_t *x, uint16_t *y)
+{
+#if BOARD_TOUCH_SWAP_XY
+    uint16_t tmp = *x;
+    *x = *y;
+    *y = tmp;
 #endif
+#if BOARD_TOUCH_MIRROR_X
+    *x = (uint16_t)((BOARD_LCD_H_RES - 1) - *x);
+#endif
+#if BOARD_TOUCH_MIRROR_Y
+    *y = (uint16_t)((BOARD_LCD_V_RES - 1) - *y);
+#endif
+}
 
+uint8_t touchpad_read(touch_gamepad_point_t points[TOUCHPAD_MAX_POINTS])
+{
+    if (s_touch_io == NULL) {
+        return 0;
+    }
+
+    uint8_t data[AXS_READ_LEN] = { 0 };
+    const uint8_t read_cmd[11] = {
+        0xB5, 0xAB, 0xA5, 0x5A, 0x00, 0x00,
+        (uint8_t)(AXS_READ_LEN >> 8), (uint8_t)(AXS_READ_LEN & 0xFF),
+        0x00, 0x00, 0x00,
+    };
+
+    if (esp_lcd_panel_io_tx_param(s_touch_io, -1, read_cmd, sizeof(read_cmd)) != ESP_OK) {
+        return 0;
+    }
+    if (esp_lcd_panel_io_rx_param(s_touch_io, -1, data, sizeof(data)) != ESP_OK) {
+        return 0;
+    }
+
+    uint8_t reported = (uint8_t)(data[1] & 0x0F);
+    if (reported > AXS_READ_POINTS) {
+        reported = AXS_READ_POINTS;
+    }
+
+    uint8_t count = 0;
+    for (uint8_t i = 0; i < reported; ++i) {
+        const uint8_t *record = &data[2 + (i * 6)];
+        uint16_t x = (uint16_t)(((record[0] & 0x0F) << 8) | record[1]);
+        uint16_t y = (uint16_t)(((record[2] & 0x0F) << 8) | record[3]);
+        touchpad_axs_orient(&x, &y);
+        points[count].x = (int16_t)x;
+        points[count].y = (int16_t)y;
+        count++;
+    }
+
+    return count;
+}
+
+#endif /* board-specific touchpad_init / read */
+
+#if !defined(CONFIG_TOUCH_GAMEPAD_BOARD_WAVESHARE_35B)
+
+/*
+ * Generic read for boards whose esp_lcd_touch driver already reports every
+ * supported point through get_coordinates() (e.g. the GT911 on Guition).
+ */
 uint8_t touchpad_read(touch_gamepad_point_t points[TOUCHPAD_MAX_POINTS])
 {
     if (s_touch == NULL) {
@@ -166,3 +248,5 @@ uint8_t touchpad_read(touch_gamepad_point_t points[TOUCHPAD_MAX_POINTS])
 
     return count;
 }
+
+#endif

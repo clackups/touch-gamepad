@@ -45,6 +45,10 @@ void ui_set_zone_active(uint8_t zone, bool active);
  * Call after the bindings change (e.g. on a menu save). */
 void ui_set_zone_bindings(const touch_gamepad_config_t *config);
 
+/* Select whether the tap zones show a two-finger assignment. When disabled,
+ * only the single (one-finger) assignment is drawn, centered in each zone. */
+void ui_set_two_finger_enabled(bool enabled);
+
 /*
  * Show the joystick: draw the vector from the fixed central point to the
  * current touch point. delta_x/delta_y are the touch offset from the center
