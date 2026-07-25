@@ -75,6 +75,19 @@ extern "C" {
 #define BOARD_TOUCH_INT_GPIO (-1)
 #define BOARD_TOUCH_RST_GPIO (-1)
 
+/*
+ * Whole-screen orientation. The panel is mounted so that its native scan puts
+ * the USB port on the side; rotating the displayed image 90 degrees clockwise
+ * moves the USB port to the top. The ST7701 RGB controller cannot rotate in
+ * hardware, so the rotation is done in software: LVGL renders into the logical
+ * (upright) frame and esp_lvgl_port rotates each flushed area onto the panel
+ * (see display.c), while the GT911 touch coordinates are rotated by the same
+ * amount in the opposite direction (see touchpad.c) so touch and image stay
+ * aligned. The panel is square (480x480) so the logical resolution is
+ * unchanged. Set to 0 to display the panel in its native orientation.
+ */
+#define BOARD_DISPLAY_ROTATE_CW90 1
+
 #elif defined(CONFIG_TOUCH_GAMEPAD_BOARD_WAVESHARE_35B)
 
 #define BOARD_NAME "Waveshare ESP32-S3-Touch-LCD-3.5B"

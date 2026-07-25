@@ -263,8 +263,23 @@ uint8_t touchpad_read(touch_gamepad_point_t points[TOUCHPAD_MAX_POINTS])
     }
 
     for (uint8_t i = 0; i < count; ++i) {
+#if defined(BOARD_DISPLAY_ROTATE_CW90) && BOARD_DISPLAY_ROTATE_CW90
+        /*
+         * The touch controller reports coordinates in the panel's native
+         * (unrotated) frame, but the image is turned 90 degrees clockwise in
+         * software (see display.c). Apply the inverse rotation so a touch lands
+         * on the control drawn under the finger. Clockwise image rotation maps a
+         * logical point (lx, ly) to the native pixel (H-1-ly, lx); inverting that
+         * gives lx = ny and ly = (H-1) - nx. The panel is square, so H == V_RES.
+         */
+        const uint16_t nx = raw_x[i];
+        const uint16_t ny = raw_y[i];
+        points[i].x = (int16_t)ny;
+        points[i].y = (int16_t)((BOARD_LCD_V_RES - 1) - nx);
+#else
         points[i].x = (int16_t)raw_x[i];
         points[i].y = (int16_t)raw_y[i];
+#endif
     }
 
     return count;
