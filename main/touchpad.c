@@ -111,7 +111,9 @@ esp_err_t touchpad_init(void)
     ESP_RETURN_ON_ERROR(touchpad_get_bus(&bus_handle), TAG, "bus");
 
     esp_lcd_panel_io_handle_t io_handle = NULL;
-    const esp_lcd_panel_io_i2c_config_t io_config = ESP_LCD_TOUCH_IO_I2C_AXS15231B_CONFIG_EX(TOUCHPAD_I2C_HZ);
+    /* workaround for https://github.com/espressif/esp-iot-solution/issues/756 */
+    esp_lcd_panel_io_i2c_config_t io_config = ESP_LCD_TOUCH_IO_I2C_AXS15231B_CONFIG();
+    io_config.scl_speed_hz = TOUCHPAD_I2C_HZ;
     ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_i2c(bus_handle, &io_config, &io_handle), TAG, "touch io");
 
     const esp_lcd_touch_config_t touch_config = {
