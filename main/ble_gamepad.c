@@ -155,7 +155,21 @@ static void ble_gamepad_gap_event(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_p
         if (param->ble_security.auth_cmpl.success) {
             ESP_LOGI(TAG, "Bonding complete");
         } else {
-            ESP_LOGW(TAG, "Bonding failed, reason 0x%x", param->ble_security.auth_cmpl.fail_reason);
+            /*
+             * Pairing/encryption failed. This is almost always a stale or
+             * mismatched bond: the host still holds security keys from an
+             * earlier session while our copy no longer matches (or was already
+             * dropped by the controller on a previous failure). If we just
+             * re-advertise, the host reconnects and immediately re-attempts
+             * encryption with the same broken keys, which fails again -- the
+             * link then drops and reconnects roughly once a second in a tight
+             * loop. Remove our copy of the bond so the next connection performs
+             * a fresh pairing instead of retrying the doomed encryption, which
+             * breaks the loop.
+             */
+            ESP_LOGW(TAG, "Bonding failed, reason 0x%x; dropping stale bond",
+                     param->ble_security.auth_cmpl.fail_reason);
+            esp_ble_remove_bond_device(param->ble_security.auth_cmpl.bd_addr);
         }
         break;
     default:
@@ -178,7 +192,16 @@ static void ble_gamepad_hidd_event(void *handler_args, esp_event_base_t base, in
         break;
     case ESP_HIDD_DISCONNECT_EVENT:
         s_connected = false;
-        ESP_LOGI(TAG, "Host disconnected, advertising again");
+        if (event_data != NULL) {
+            /* Log the link-layer disconnect reason so a reconnect loop can be
+             * diagnosed (e.g. 0x3e connection-failed-to-establish, 0x05/0x3d
+             * authentication/MIC failures) instead of being silent. */
+            const esp_hidd_event_data_t *hidd = (const esp_hidd_event_data_t *)event_data;
+            ESP_LOGI(TAG, "Host disconnected (reason 0x%x), advertising again",
+                     (unsigned int)hidd->disconnect.reason);
+        } else {
+            ESP_LOGI(TAG, "Host disconnected, advertising again");
+        }
         ble_gamepad_start_advertising();
         break;
     default:
