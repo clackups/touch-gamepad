@@ -47,12 +47,26 @@ static uint8_t s_ext_adv_raw_data[] = {
     0x03, ESP_BLE_AD_TYPE_16SRV_CMPL, 0x12, 0x18,
 };
 
-/* Scan response payload: the complete local name "Xbox Wireless Controller". */
-static uint8_t s_ext_scan_rsp_data[] = {
-    0x19, ESP_BLE_AD_TYPE_NAME_CMPL,
-    'X', 'b', 'o', 'x', ' ', 'W', 'i', 'r', 'e', 'l', 'e', 's', 's', ' ',
-    'C', 'o', 'n', 't', 'r', 'o', 'l', 'l', 'e', 'r',
-};
+/* Scan response payload built at runtime from GAMEPAD_HID_PRODUCT_NAME: the
+ * complete local name ("Xbox Wireless Controller"). Kept out of the advertising
+ * PDU because the name plus the flags/appearance/service fields do not all fit
+ * in the 31-byte legacy advertising limit. */
+static uint8_t s_ext_scan_rsp_data[31];
+static uint16_t s_ext_scan_rsp_len;
+
+static void ble_gamepad_build_scan_rsp_data(void)
+{
+    const char *name = GAMEPAD_HID_PRODUCT_NAME;
+    size_t name_len = strlen(name);
+    if (name_len > sizeof(s_ext_scan_rsp_data) - 2) {
+        name_len = sizeof(s_ext_scan_rsp_data) - 2;
+    }
+    /* AD structure: [length][type][data...]; length counts the type byte. */
+    s_ext_scan_rsp_data[0] = (uint8_t)(name_len + 1);
+    s_ext_scan_rsp_data[1] = ESP_BLE_AD_TYPE_NAME_CMPL;
+    memcpy(&s_ext_scan_rsp_data[2], name, name_len);
+    s_ext_scan_rsp_len = (uint16_t)(name_len + 2);
+}
 
 static esp_ble_gap_ext_adv_params_t s_ext_adv_params = {
     .type = ESP_BLE_GAP_SET_EXT_ADV_PROP_LEGACY_IND,
@@ -116,7 +130,7 @@ static void ble_gamepad_gap_event(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_p
             break;
         }
         esp_ble_gap_config_ext_scan_rsp_data_raw(BLE_GAMEPAD_ADV_INSTANCE,
-                                                 sizeof(s_ext_scan_rsp_data),
+                                                 s_ext_scan_rsp_len,
                                                  s_ext_scan_rsp_data);
         break;
     case ESP_GAP_BLE_EXT_SCAN_RSP_DATA_SET_COMPLETE_EVT:
@@ -225,6 +239,7 @@ esp_err_t ble_gamepad_start(void)
     }
 
     ble_gamepad_configure_security();
+    ble_gamepad_build_scan_rsp_data();
 
     /*
      * Route Bluedroid GATTS events to the esp_hid device layer. Without this
