@@ -411,8 +411,9 @@ typedef struct {
  * any vendor-register writes so the analog rails power up and the writes latch;
  * 0xBB with the 0x5A 0xA5 magic unlocks the write-protected vendor window (and a
  * trailing zero-key 0xBB re-locks it). MADCTL (0x36) stays 0x00 -- the MV bit is
- * unreliable on this silicon, and the board runs native portrait so no software
- * rotation is needed. COLMOD is deliberately omitted (0xA0 already sets RGB565
+ * unreliable on this silicon, so the 180-degree rotation that puts the USB port
+ * at the top is done in software in axs_flush_full() instead. COLMOD is
+ * deliberately omitted (0xA0 already sets RGB565
  * QSPI). The sequence ends with DISPON (0x29) and a dummy RAMWR that primes the
  * write pointer.
  */
@@ -481,10 +482,18 @@ static void axs_flush_full(const uint16_t *fb)
 
     axs_cs_low();
     for (int row = 0; row < BOARD_LCD_V_RES; ++row) {
-        const uint16_t *src = fb + (size_t)row * BOARD_LCD_H_RES;
+        /*
+         * 180-degree rotation performed in software. The panel streams native
+         * rows sequentially from row 0 (RASET is ignored over QSPI) and its
+         * MADCTL rotation bits are unreliable, so the frame is flipped here:
+         * native row `row` is fed from LVGL row (V_RES-1-row) with the columns
+         * reversed. This turns the picture upside-down on the glass so it stays
+         * upright when the board is held with the USB port at the top.
+         */
+        const uint16_t *src = fb + (size_t)(BOARD_LCD_V_RES - 1 - row) * BOARD_LCD_H_RES;
         uint8_t *dst = s_row_buf;
         for (int col = 0; col < BOARD_LCD_H_RES; ++col) {
-            uint16_t px = src[col];
+            uint16_t px = src[BOARD_LCD_H_RES - 1 - col];
             /* LVGL renders little-endian RGB565; the panel expects MSB first. */
             *dst++ = (uint8_t)(px >> 8);
             *dst++ = (uint8_t)(px & 0xFF);

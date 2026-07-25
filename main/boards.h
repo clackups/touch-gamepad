@@ -123,13 +123,16 @@ extern "C" {
 #define BOARD_TOUCH_RST_GPIO (-1)
 
 /*
- * Touch-to-display orientation for portrait mode. The panel is used in its
- * native portrait frame (no LVGL rotation), so the AXS15231B touch coordinates
- * are mapped straight through. These may need adjusting on real hardware if the
- * axes come out swapped or mirrored.
+ * Touch-to-display orientation. The image is rotated 180 degrees in software
+ * (see axs_flush_full() in display.c) so that the panel reads upright with the
+ * USB port at the top. The AXS15231B touch axes are mapped to match that
+ * rotated frame: mirror_x aligns the horizontal axis with the flipped columns
+ * and mirror_y aligns the vertical axis with the flipped rows. Without this the
+ * touch and display run opposite (e.g. the lower-right corner would trigger the
+ * upper-right button).
  */
 #define BOARD_TOUCH_SWAP_XY 0
-#define BOARD_TOUCH_MIRROR_X 1
+#define BOARD_TOUCH_MIRROR_X 0
 #define BOARD_TOUCH_MIRROR_Y 1
 
 /* On-board I2C devices that gate power and reset for the display and touch. */
