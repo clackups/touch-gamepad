@@ -90,12 +90,17 @@ Main screen rows:
      (tap-zone highlights, joystick vector and status line) stops being redrawn
      so the picture stays static; gameplay and HID output are unaffected. The
      configuration menu still renders so the setting can be turned back on.
-4. Buttons and axes
+4. Joystick sensitivity
+   - Rotates through levels `1` to `5`. Tapping the right half of the row raises
+     the level and the left half lowers it (clamped, no wrap). Higher values make
+     the analog joystick react more strongly to the same finger movement; level
+     `3` is the neutral default.
+5. Buttons and axes
    - Opens the mapping sub-menu (see below).
-5. BLE pairing reset
+6. BLE pairing reset
    - Removes the current BLE bond and restarts advertising so a new host can
      pair. Only meaningful in BLE mode; the action runs immediately.
-6. Save / Cancel
+7. Save / Cancel
    - Save writes every edit to NVS and closes the menu. Cancel discards the
      edits and closes the menu.
 

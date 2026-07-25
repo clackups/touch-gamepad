@@ -130,6 +130,11 @@ static int8_t app_scale_axis(int16_t delta, uint16_t span)
     }
 
     int32_t value = ((int32_t)delta * 127) / (int32_t)(span / 2U);
+
+    /* Amplify or dampen the response by the configured joystick sensitivity so
+     * higher levels react more strongly to the same finger movement. */
+    value = (value * (int32_t)touch_gamepad_sensitivity_scale_percent(s_config.joystick_sensitivity)) / 100;
+
     if (value > 127) {
         value = 127;
     } else if (value < -127) {

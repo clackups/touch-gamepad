@@ -11,7 +11,7 @@
 
 #define TOUCH_GAMEPAD_NVS_NAMESPACE "touchgp"
 #define TOUCH_GAMEPAD_NVS_KEY "config"
-#define TOUCH_GAMEPAD_CONFIG_VERSION 3U
+#define TOUCH_GAMEPAD_CONFIG_VERSION 4U
 #define TOUCH_GAMEPAD_TAP_DISTANCE_LIMIT 32
 #define TOUCH_GAMEPAD_SLIDE_DISTANCE_MINIMUM 24
 #define TOUCH_GAMEPAD_TAP_DISTANCE_LIMIT_SQUARED (TOUCH_GAMEPAD_TAP_DISTANCE_LIMIT * TOUCH_GAMEPAD_TAP_DISTANCE_LIMIT)
@@ -34,6 +34,7 @@ typedef struct {
     touch_gamepad_theme_t theme;
     uint8_t tap_buttons[TOUCH_GAMEPAD_TAP_BINDING_COUNT];
     touch_gamepad_axis_binding_t joystick_slide;
+    uint8_t joystick_sensitivity;
     bool disable_screen_updates;
     bool disable_two_finger;
 } touch_gamepad_persisted_config_t;
@@ -169,6 +170,7 @@ static void touch_gamepad_copy_persisted_to_runtime(const touch_gamepad_persiste
     config->theme = persisted->theme;
     memcpy(config->tap_buttons, persisted->tap_buttons, sizeof(config->tap_buttons));
     config->joystick_slide = persisted->joystick_slide;
+    config->joystick_sensitivity = persisted->joystick_sensitivity;
     config->disable_screen_updates = persisted->disable_screen_updates;
     config->disable_two_finger = persisted->disable_two_finger;
     config->repair_requested = false;
@@ -183,6 +185,7 @@ static void touch_gamepad_copy_runtime_to_persisted(const touch_gamepad_config_t
     persisted->theme = config->theme;
     memcpy(persisted->tap_buttons, config->tap_buttons, sizeof(config->tap_buttons));
     persisted->joystick_slide = config->joystick_slide;
+    persisted->joystick_sensitivity = config->joystick_sensitivity;
     persisted->disable_screen_updates = config->disable_screen_updates;
     persisted->disable_two_finger = config->disable_two_finger;
 }
@@ -220,6 +223,13 @@ static void touch_gamepad_sanitize_config(touch_gamepad_config_t *config)
             config->tap_buttons[index] = s_default_tap_buttons[index];
         }
     }
+
+    if ((config->joystick_sensitivity < TOUCH_GAMEPAD_SENSITIVITY_MIN) ||
+        (config->joystick_sensitivity > TOUCH_GAMEPAD_SENSITIVITY_MAX)) {
+        ESP_LOGW(TAG, "Invalid stored joystick sensitivity %u, restoring default",
+                 (unsigned)config->joystick_sensitivity);
+        config->joystick_sensitivity = TOUCH_GAMEPAD_SENSITIVITY_DEFAULT;
+    }
 }
 
 const touch_gamepad_board_preset_t *touch_gamepad_get_board_preset(void)
@@ -252,6 +262,23 @@ bool touch_gamepad_two_finger_active(const touch_gamepad_config_t *config,
                                      const touch_gamepad_board_preset_t *preset)
 {
     return preset->supports_multitouch && !config->disable_two_finger;
+}
+
+uint16_t touch_gamepad_sensitivity_scale_percent(uint8_t sensitivity)
+{
+    /* Percentage multiplier per sensitivity level. Level 3 is the neutral 100%
+     * (unchanged from the original scaling); lower levels dampen the response
+     * and higher levels amplify it. */
+    static const uint16_t percents[TOUCH_GAMEPAD_SENSITIVITY_MAX] = {
+        50U, 75U, 100U, 150U, 200U,
+    };
+
+    if ((sensitivity < TOUCH_GAMEPAD_SENSITIVITY_MIN) ||
+        (sensitivity > TOUCH_GAMEPAD_SENSITIVITY_MAX)) {
+        sensitivity = (uint8_t)TOUCH_GAMEPAD_SENSITIVITY_DEFAULT;
+    }
+
+    return percents[sensitivity - TOUCH_GAMEPAD_SENSITIVITY_MIN];
 }
 
 /* Axis names indexed by the low two bits of an axis binding. */
@@ -318,6 +345,7 @@ void touch_gamepad_config_set_defaults(touch_gamepad_config_t *config)
     memcpy(config->tap_buttons, s_default_tap_buttons, sizeof(config->tap_buttons));
     config->joystick_slide.axis_x = 0;
     config->joystick_slide.axis_y = 1;
+    config->joystick_sensitivity = TOUCH_GAMEPAD_SENSITIVITY_DEFAULT;
     config->disable_screen_updates = false;
     config->disable_two_finger = false;
     config->repair_requested = false;
@@ -469,6 +497,7 @@ enum {
     TOUCH_GAMEPAD_MAIN_ID_THEME,
     TOUCH_GAMEPAD_MAIN_ID_SCREEN_UPDATES,
     TOUCH_GAMEPAD_MAIN_ID_TWO_FINGER,
+    TOUCH_GAMEPAD_MAIN_ID_SENSITIVITY,
     TOUCH_GAMEPAD_MAIN_ID_MAPPING,
     TOUCH_GAMEPAD_MAIN_ID_REPAIR,
     TOUCH_GAMEPAD_MAIN_ID_RESET,
@@ -487,6 +516,7 @@ static uint8_t touch_gamepad_main_menu_layout(const touch_gamepad_board_preset_t
     if (preset->supports_multitouch) {
         ids[n++] = TOUCH_GAMEPAD_MAIN_ID_TWO_FINGER;
     }
+    ids[n++] = TOUCH_GAMEPAD_MAIN_ID_SENSITIVITY;
     ids[n++] = TOUCH_GAMEPAD_MAIN_ID_MAPPING;
     ids[n++] = TOUCH_GAMEPAD_MAIN_ID_REPAIR;
     ids[n++] = TOUCH_GAMEPAD_MAIN_ID_RESET;
@@ -575,6 +605,12 @@ static void touch_gamepad_fill_main_row(uint8_t id,
         snprintf(row->label, TOUCH_GAMEPAD_MENU_LABEL_LENGTH, "Two-finger");
         snprintf(row->value, TOUCH_GAMEPAD_MENU_VALUE_LENGTH, "%s",
                  config->disable_two_finger ? "off" : "on");
+        row->kind = TOUCH_GAMEPAD_MENU_ROW_CHOICE;
+        break;
+    case TOUCH_GAMEPAD_MAIN_ID_SENSITIVITY:
+        snprintf(row->label, TOUCH_GAMEPAD_MENU_LABEL_LENGTH, "Joystick sensitivity");
+        snprintf(row->value, TOUCH_GAMEPAD_MENU_VALUE_LENGTH, "%u",
+                 (unsigned)config->joystick_sensitivity);
         row->kind = TOUCH_GAMEPAD_MENU_ROW_CHOICE;
         break;
     case TOUCH_GAMEPAD_MAIN_ID_MAPPING:
@@ -690,7 +726,8 @@ void touch_gamepad_menu_build_view(const touch_gamepad_menu_state_t *menu_state,
 static touch_gamepad_menu_result_t touch_gamepad_menu_tap_main(touch_gamepad_menu_state_t *menu_state,
                                                                touch_gamepad_config_t *config,
                                                                const touch_gamepad_board_preset_t *preset,
-                                                               uint8_t row)
+                                                               uint8_t row,
+                                                               int8_t direction)
 {
     uint8_t ids[TOUCH_GAMEPAD_MENU_MAX_ROWS];
     const uint8_t count = touch_gamepad_main_menu_layout(preset, ids);
@@ -721,6 +758,18 @@ static touch_gamepad_menu_result_t touch_gamepad_menu_tap_main(touch_gamepad_men
     case TOUCH_GAMEPAD_MAIN_ID_TWO_FINGER:
         config->disable_two_finger = !config->disable_two_finger;
         return TOUCH_GAMEPAD_MENU_RESULT_CHANGED;
+    case TOUCH_GAMEPAD_MAIN_ID_SENSITIVITY: {
+        /* Tapping the right half raises the level, the left half lowers it, both
+         * clamped to the 1..5 range (no wrap). */
+        int16_t level = (int16_t)config->joystick_sensitivity + ((direction < 0) ? -1 : 1);
+        if (level < (int16_t)TOUCH_GAMEPAD_SENSITIVITY_MIN) {
+            level = (int16_t)TOUCH_GAMEPAD_SENSITIVITY_MIN;
+        } else if (level > (int16_t)TOUCH_GAMEPAD_SENSITIVITY_MAX) {
+            level = (int16_t)TOUCH_GAMEPAD_SENSITIVITY_MAX;
+        }
+        config->joystick_sensitivity = (uint8_t)level;
+        return TOUCH_GAMEPAD_MENU_RESULT_CHANGED;
+    }
     case TOUCH_GAMEPAD_MAIN_ID_MAPPING:
         return TOUCH_GAMEPAD_MENU_RESULT_OPEN_MAPPING;
     case TOUCH_GAMEPAD_MAIN_ID_REPAIR:
@@ -788,7 +837,7 @@ touch_gamepad_menu_result_t touch_gamepad_menu_tap_row(touch_gamepad_menu_state_
         return touch_gamepad_menu_tap_mapping(config, preset, row, direction);
     }
 
-    return touch_gamepad_menu_tap_main(menu_state, config, preset, row);
+    return touch_gamepad_menu_tap_main(menu_state, config, preset, row, direction);
 }
 
 void touch_gamepad_build_mapping_snapshot(const touch_gamepad_config_t *config,
@@ -844,6 +893,7 @@ void touch_gamepad_log_configuration(const touch_gamepad_config_t *config)
     ESP_LOGI(TAG, "Screen updates: %s", config->disable_screen_updates ? "disabled" : "enabled");
     ESP_LOGI(TAG, "Two-finger input: %s", config->disable_two_finger ? "disabled" : "enabled");
     ESP_LOGI(TAG, "Joystick slide axes: %d,%d", snapshot.joystick_slide.axis_x, snapshot.joystick_slide.axis_y);
+    ESP_LOGI(TAG, "Joystick sensitivity: %u", (unsigned)config->joystick_sensitivity);
 
     for (index = 0; index < TOUCH_GAMEPAD_TAP_BINDING_COUNT; ++index) {
         ESP_LOGI(TAG,
