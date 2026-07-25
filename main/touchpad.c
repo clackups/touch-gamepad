@@ -202,8 +202,29 @@ uint8_t touchpad_read(touch_gamepad_point_t points[TOUCHPAD_MAX_POINTS])
     uint8_t count = 0;
     for (uint8_t i = 0; i < reported; ++i) {
         const uint8_t *record = &data[2 + (i * 6)];
+        /*
+         * The high nibble of the first record byte carries the touch event; a
+         * live contact reports 0x04 (press/move) or 0x08. When only one finger
+         * is down the controller can still tag the reported count as two and
+         * leave a stale/garbage second record behind, so each point must be
+         * validated before it is trusted. A phantom point would otherwise be
+         * fed to the gesture engine as a real second finger, whose jittering
+         * coordinates fail the tap test and keep resetting the corner-unlock
+         * sequence -- making the menu impossible to open. Points are ordered,
+         * so stop at the first invalid record and keep the valid ones ahead of
+         * it. See the reference AXS15231B multitouch driver.
+         */
+        const uint8_t event = (uint8_t)(record[0] >> 4);
         uint16_t x = (uint16_t)(((record[0] & 0x0F) << 8) | record[1]);
         uint16_t y = (uint16_t)(((record[2] & 0x0F) << 8) | record[3]);
+
+        if ((event != 0x04) && (event != 0x08)) {
+            break;
+        }
+        if ((x >= BOARD_LCD_H_RES) || (y >= BOARD_LCD_V_RES)) {
+            break;
+        }
+
         touchpad_axs_orient(&x, &y);
         points[count].x = (int16_t)x;
         points[count].y = (int16_t)y;
