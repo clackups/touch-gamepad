@@ -102,7 +102,7 @@ extern "C" {
  * it in the 32-bit command phase) and the reset line is not wired to an
  * ESP32-S3 GPIO (it is released by the PMIC / expander bring-up).
  */
-#define BOARD_LCD_QSPI_HOST 2 /* SPI2_HOST */
+#define BOARD_LCD_QSPI_HOST 1 /* SPI2_HOST (spi_host_device_t enum value 1) */
 #define BOARD_LCD_QSPI_CS_GPIO 12
 #define BOARD_LCD_QSPI_CLK_GPIO 5
 #define BOARD_LCD_QSPI_D0_GPIO 1
