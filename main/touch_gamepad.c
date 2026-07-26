@@ -262,6 +262,8 @@ static void touch_gamepad_copy_runtime_to_persisted(const touch_gamepad_config_t
     persisted->disable_two_finger = config->disable_two_finger;
 }
 
+static bool touch_gamepad_axis_pair_is_known(const touch_gamepad_axis_binding_t *binding);
+
 static void touch_gamepad_sanitize_config(touch_gamepad_config_t *config)
 {
     const touch_gamepad_board_preset_t *preset = touch_gamepad_get_board_preset();
@@ -299,6 +301,13 @@ static void touch_gamepad_sanitize_config(touch_gamepad_config_t *config)
                      (unsigned)index);
             config->tap_buttons[index] = s_default_tap_buttons[index];
         }
+    }
+
+    if (!touch_gamepad_axis_pair_is_known(&config->joystick_slide)) {
+        ESP_LOGW(TAG, "Invalid stored joystick axis pair %d,%d, restoring default",
+                 (int)config->joystick_slide.axis_x, (int)config->joystick_slide.axis_y);
+        config->joystick_slide.axis_x = 0;
+        config->joystick_slide.axis_y = 1;
     }
 
     if ((config->joystick_sensitivity < TOUCH_GAMEPAD_SENSITIVITY_MIN) ||
@@ -475,15 +484,31 @@ uint16_t touch_gamepad_sensitivity_scale_percent(uint8_t sensitivity)
     return percents[sensitivity - TOUCH_GAMEPAD_SENSITIVITY_MIN];
 }
 
-/* Axis names indexed by the low two bits of an axis binding. */
-static const char *const s_axis_names[] = { "X", "Y", "Z", "Rz" };
-#define TOUCH_GAMEPAD_AXIS_NAME_MASK 0x3
+/* Axis names indexed by the axis number used in an axis binding. */
+static const char *const s_axis_names[] = { "X", "Y", "Z", "Rz", "Rx", "Ry" };
+#define TOUCH_GAMEPAD_AXIS_NAME_COUNT ((int8_t)(sizeof(s_axis_names) / sizeof(s_axis_names[0])))
 
-/* Candidate joystick axis pairs cycled through by the slide mapping rows. */
+/*
+ * Candidate joystick axis pairs cycled through by the slide mapping rows.
+ * X/Y is the Xbox left stick and Z/Rz the Xbox-native right stick. Hosts that
+ * map the pad from the HID report map instead of the fixed Xbox layout usually
+ * expect the right stick on Rx/Ry, so that pair is offered as well.
+ */
 static const touch_gamepad_axis_binding_t s_axis_pairs[] = {
-    { 0, 1 }, { 2, 3 }, { 0, 2 }, { 1, 3 },
+    { 0, 1 }, { 2, 3 }, { 4, 5 }, { 0, 2 }, { 1, 3 },
 };
 #define TOUCH_GAMEPAD_AXIS_PAIR_COUNT ((uint8_t)(sizeof(s_axis_pairs) / sizeof(s_axis_pairs[0])))
+
+static bool touch_gamepad_axis_pair_is_known(const touch_gamepad_axis_binding_t *binding)
+{
+    for (uint8_t i = 0; i < TOUCH_GAMEPAD_AXIS_PAIR_COUNT; ++i) {
+        if ((s_axis_pairs[i].axis_x == binding->axis_x) && (s_axis_pairs[i].axis_y == binding->axis_y)) {
+            return true;
+        }
+    }
+
+    return false;
+}
 
 static void touch_gamepad_rotate_axis_binding(touch_gamepad_axis_binding_t *binding, int8_t direction)
 {
@@ -507,9 +532,12 @@ static void touch_gamepad_rotate_axis_binding(touch_gamepad_axis_binding_t *bind
 
 static void touch_gamepad_format_axis_pair(const touch_gamepad_axis_binding_t *binding, char *out, size_t out_len)
 {
-    snprintf(out, out_len, "%s/%s",
-             s_axis_names[binding->axis_x & TOUCH_GAMEPAD_AXIS_NAME_MASK],
-             s_axis_names[binding->axis_y & TOUCH_GAMEPAD_AXIS_NAME_MASK]);
+    const int8_t axis_x = ((binding->axis_x >= 0) && (binding->axis_x < TOUCH_GAMEPAD_AXIS_NAME_COUNT))
+                              ? binding->axis_x : 0;
+    const int8_t axis_y = ((binding->axis_y >= 0) && (binding->axis_y < TOUCH_GAMEPAD_AXIS_NAME_COUNT))
+                              ? binding->axis_y : 1;
+
+    snprintf(out, out_len, "%s/%s", s_axis_names[axis_x], s_axis_names[axis_y]);
 }
 
 uint8_t touch_gamepad_button_count(void)
