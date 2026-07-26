@@ -10,11 +10,13 @@
  */
 #include "ble_gamepad.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "esp_bt.h"
 #include "esp_bt_defs.h"
+#include "esp_bt_device.h"
 #include "esp_bt_main.h"
 #include "esp_event.h"
 #include "esp_gap_ble_api.h"
@@ -47,16 +49,34 @@ static uint8_t s_ext_adv_raw_data[] = {
     0x03, ESP_BLE_AD_TYPE_16SRV_CMPL, 0x12, 0x18,
 };
 
-/* Scan response payload built at runtime from GAMEPAD_HID_PRODUCT_NAME: the
- * complete local name ("Xbox Wireless Controller"). Kept out of the advertising
- * PDU because the name plus the flags/appearance/service fields do not all fit
- * in the 31-byte legacy advertising limit. */
+/* Scan response payload built at runtime from the advertised device name (see
+ * s_device_name): the complete local name. Kept out of the advertising PDU
+ * because the name plus the flags/appearance/service fields do not all fit in
+ * the 31-byte legacy advertising limit. */
 static uint8_t s_ext_scan_rsp_data[31];
 static uint16_t s_ext_scan_rsp_len;
 
+/* Advertised device name: the product name followed by a space and the last two
+ * octets of the Bluetooth MAC address as a 4-digit hex number, so that several
+ * gamepads within radio range can be told apart. */
+static char s_device_name[32] = GAMEPAD_HID_PRODUCT_NAME;
+
+static void ble_gamepad_build_device_name(void)
+{
+    const uint8_t *addr = esp_bt_dev_get_address();
+    if (addr == NULL) {
+        /* Address not available yet; keep the plain product name. */
+        snprintf(s_device_name, sizeof(s_device_name), "%s", GAMEPAD_HID_PRODUCT_NAME);
+        return;
+    }
+
+    snprintf(s_device_name, sizeof(s_device_name), "%s %02X%02X", GAMEPAD_HID_PRODUCT_NAME,
+             addr[4], addr[5]);
+}
+
 static void ble_gamepad_build_scan_rsp_data(void)
 {
-    const char *name = GAMEPAD_HID_PRODUCT_NAME;
+    const char *name = s_device_name;
     size_t name_len = strlen(name);
     if (name_len > sizeof(s_ext_scan_rsp_data) - 2) {
         name_len = sizeof(s_ext_scan_rsp_data) - 2;
@@ -145,7 +165,7 @@ static void ble_gamepad_gap_event(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_p
         if (param->ext_adv_start.status != ESP_BT_STATUS_SUCCESS) {
             ESP_LOGE(TAG, "Ext adv start failed, status 0x%x", param->ext_adv_start.status);
         } else {
-            ESP_LOGI(TAG, "Advertising as \"" GAMEPAD_HID_PRODUCT_NAME "\"");
+            ESP_LOGI(TAG, "Advertising as \"%s\"", s_device_name);
         }
         break;
     case ESP_GAP_BLE_SEC_REQ_EVT:
@@ -183,7 +203,7 @@ static void ble_gamepad_hidd_event(void *handler_args, esp_event_base_t base, in
 
     switch (event) {
     case ESP_HIDD_START_EVENT:
-        esp_ble_gap_set_device_name(GAMEPAD_HID_PRODUCT_NAME);
+        esp_ble_gap_set_device_name(s_device_name);
         ble_gamepad_start_advertising();
         break;
     case ESP_HIDD_CONNECT_EVENT:
@@ -262,6 +282,7 @@ esp_err_t ble_gamepad_start(void)
     }
 
     ble_gamepad_configure_security();
+    ble_gamepad_build_device_name();
     ble_gamepad_build_scan_rsp_data();
 
     /*
@@ -286,7 +307,7 @@ esp_err_t ble_gamepad_start(void)
     hid_config.vendor_id = GAMEPAD_HID_VENDOR_ID;
     hid_config.product_id = GAMEPAD_HID_PRODUCT_ID;
     hid_config.version = GAMEPAD_HID_VERSION;
-    hid_config.device_name = GAMEPAD_HID_PRODUCT_NAME;
+    hid_config.device_name = s_device_name;
     hid_config.manufacturer_name = GAMEPAD_HID_MANUFACTURER_NAME;
     hid_config.serial_number = "0001";
     hid_config.report_maps = report_maps;
