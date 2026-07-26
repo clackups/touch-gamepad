@@ -40,16 +40,25 @@ Reference material for the two boards:
 
 ## Gesture model
 
-- Top third of the screen
-  - Split into four tap zones arranged as two rows and two columns.
+The screen is split into four tap zones and a joystick area. Their positions
+depend on the selected **screen layout** (see the configuration menu):
+
+- `4 buttons on top` (default): the four tap zones fill the top third in a 2x2
+  grid and the joystick fills the bottom two thirds.
+- `4 buttons on the sides`: two tap zones stack along the left border and two
+  along the right border, and the joystick occupies the whole-height middle
+  column. This layout is drawn in portrait; both supported boards are already
+  portrait or square, so no panel rotation is required.
+
+- Tap zones
   - Touching a zone presses the gamepad button bound to that zone and lifting the
     finger releases it, so the button is held for exactly as long as the finger
     rests on the zone. The zone lights up while it is held.
   - Each zone shows its current assignments: the one-finger button on the left
     and the two-finger button on the right.
-- Bottom two thirds of the screen
+- Joystick area
   - Acts as a one-finger analog joystick with a fixed central point. The joystick
-    tracks a single finger (any additional fingers on the lower area are
+    tracks a single finger (any additional fingers on the joystick area are
     ignored). Sliding the finger away from the center drives a joystick axis pair
     whose values are proportional to the distance from the center, and the axes
     re-center when the finger lifts.
@@ -85,22 +94,26 @@ Main screen rows:
 2. Color theme
    - Rotates between blue-on-black and green-on-black. The change is previewed
      live and persisted on Save.
-3. Screen updates
+3. Screen layout
+   - Rotates between `top` (4 buttons on top) and `sides` (4 buttons on the
+     sides). The tap zones and joystick are repositioned when the edits are
+     saved.
+4. Screen updates
    - Rotates between `on` and `off`. When set to `off`, the live gameplay screen
      (tap-zone highlights, joystick vector and status line) stops being redrawn
      so the picture stays static; gameplay and HID output are unaffected. The
      configuration menu still renders so the setting can be turned back on.
-4. Joystick sensitivity
+5. Joystick sensitivity
    - Rotates through levels `1` to `5`. Tapping the right half of the row raises
      the level and the left half lowers it (clamped, no wrap). Higher values make
      the analog joystick react more strongly to the same finger movement; level
      `3` is the neutral default.
-5. Buttons and axes
+6. Buttons and axes
    - Opens the mapping sub-menu (see below).
-6. BLE pairing reset
+7. BLE pairing reset
    - Removes the current BLE bond and restarts advertising so a new host can
      pair. Only meaningful in BLE mode; the action runs immediately.
-7. Save / Cancel
+8. Save / Cancel
    - Save writes every edit to NVS and closes the menu. Cancel discards the
      edits and closes the menu.
 
@@ -178,6 +191,7 @@ a reboot:
 
 - selected transport mode
 - selected color theme
+- selected screen layout
 - screen updates enabled or disabled
 - eight tap-to-button bindings
 - joystick slide axis pair

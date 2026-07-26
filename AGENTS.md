@@ -33,22 +33,31 @@ emulate a BLE or USB gamepad.
 
 ## Implementation notes
 
-- Keep the top third of the screen mapped to four tap zones. Touching a zone
-  presses its bound button and lifting the finger releases it (real-time hold),
-  and the zone lights up while held. Each zone shows its current assignments:
-  the one-finger button on the left and the two-finger button on the right.
-- Keep the bottom two thirds of the screen mapped to a one-finger analog
-  joystick: a fixed central point, axes proportional to the finger's distance
-  from the center, and a drawn vector from the center to the touch point. The
-  joystick tracks a single finger (additional lower-area fingers are ignored).
-  Re-center on release.
+- Support selectable screen layouts (config->layout), chosen on the "Screen
+  layout" menu row. "4 buttons on top" places the four tap zones in a 2x2 grid
+  across the top third with the joystick in the bottom two thirds. "4 buttons on
+  the sides" places two tap zones on the left border and two on the right border
+  with the joystick occupying the whole-height middle column; this layout is
+  drawn in portrait (both supported boards are already portrait or square, so no
+  panel rotation is needed). Zone/joystick geometry is resolved centrally by
+  touch_gamepad_compute_layout()/touch_gamepad_layout_hit() so the gesture code
+  and the UI agree.
+- Keep the tap zones mapped so touching a zone presses its bound button and
+  lifting the finger releases it (real-time hold), and the zone lights up while
+  held. Each zone shows its current assignments: the one-finger button on the
+  left and the two-finger button on the right.
+- Keep the joystick area mapped to a one-finger analog joystick: a fixed central
+  point, axes proportional to the finger's distance from the center, and a drawn
+  vector from the center to the touch point. The joystick tracks a single finger
+  (additional joystick-area fingers are ignored). Re-center on release.
 - Preserve the menu unlock sequence: lower-left, upper-left, upper-right,
   lower-right.
 - Drive the menu with one-finger taps only: tapping a choice row's left or right
   half rotates its value, tapping an action row runs it. Keep the main menu rows
-  limited to transport mode, theme selection, screen-updates toggle, mapping, BLE
-  pairing reset, and the Save/Cancel actions unless requirements change. Menu
-  edits apply to a draft copy and are only persisted to NVS on Save.
+  limited to transport mode, theme selection, screen layout, screen-updates
+  toggle, mapping, BLE pairing reset, and the Save/Cancel actions unless
+  requirements change. Menu edits apply to a draft copy and are only persisted to
+  NVS on Save.
 - Support a "Screen updates" setting that, when off, freezes the live gameplay
   screen (tap-zone highlights, joystick vector, status line) without affecting
   gameplay or HID output; the menu overlay must still render so it can be toggled

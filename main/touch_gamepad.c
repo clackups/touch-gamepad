@@ -32,6 +32,7 @@ typedef struct {
     uint32_t version;
     touch_gamepad_transport_t transport_mode;
     touch_gamepad_theme_t theme;
+    touch_gamepad_layout_t layout;
     uint8_t tap_buttons[TOUCH_GAMEPAD_TAP_BINDING_COUNT];
     touch_gamepad_axis_binding_t joystick_slide;
     uint8_t joystick_sensitivity;
@@ -168,6 +169,7 @@ static void touch_gamepad_copy_persisted_to_runtime(const touch_gamepad_persiste
 {
     config->transport_mode = persisted->transport_mode;
     config->theme = persisted->theme;
+    config->layout = persisted->layout;
     memcpy(config->tap_buttons, persisted->tap_buttons, sizeof(config->tap_buttons));
     config->joystick_slide = persisted->joystick_slide;
     config->joystick_sensitivity = persisted->joystick_sensitivity;
@@ -183,6 +185,7 @@ static void touch_gamepad_copy_runtime_to_persisted(const touch_gamepad_config_t
     persisted->version = TOUCH_GAMEPAD_CONFIG_VERSION;
     persisted->transport_mode = config->transport_mode;
     persisted->theme = config->theme;
+    persisted->layout = config->layout;
     memcpy(persisted->tap_buttons, config->tap_buttons, sizeof(config->tap_buttons));
     persisted->joystick_slide = config->joystick_slide;
     persisted->joystick_sensitivity = config->joystick_sensitivity;
@@ -212,6 +215,11 @@ static void touch_gamepad_sanitize_config(touch_gamepad_config_t *config)
 #else
         config->theme = TOUCH_GAMEPAD_THEME_BLUE_ON_BLACK;
 #endif
+    }
+
+    if (config->layout >= TOUCH_GAMEPAD_LAYOUT_COUNT) {
+        ESP_LOGW(TAG, "Invalid stored layout %d, restoring default", (int)config->layout);
+        config->layout = TOUCH_GAMEPAD_LAYOUT_BUTTONS_TOP;
     }
 
     for (index = 0; index < TOUCH_GAMEPAD_TAP_BINDING_COUNT; ++index) {
@@ -256,6 +264,118 @@ int16_t touch_gamepad_tap_area_height(const touch_gamepad_board_preset_t *preset
 const char *touch_gamepad_theme_name(touch_gamepad_theme_t theme)
 {
     return (theme == TOUCH_GAMEPAD_THEME_GREEN_ON_BLACK) ? "green-on-black" : "blue-on-black";
+}
+
+const char *touch_gamepad_layout_name(touch_gamepad_layout_t layout)
+{
+    return (layout == TOUCH_GAMEPAD_LAYOUT_BUTTONS_SIDES) ? "4 buttons on the sides"
+                                                          : "4 buttons on top";
+}
+
+void touch_gamepad_compute_layout(const touch_gamepad_board_preset_t *preset,
+                                  touch_gamepad_layout_t layout,
+                                  touch_gamepad_layout_geometry_t *geometry)
+{
+    memset(geometry, 0, sizeof(*geometry));
+
+    if (layout == TOUCH_GAMEPAD_LAYOUT_BUTTONS_SIDES) {
+        /*
+         * "4 buttons on the sides": two zones stacked on the left border, two on
+         * the right border, and a whole-height joystick column in the middle.
+         * This layout is drawn in portrait (height >= width); both supported
+         * boards are already portrait or square, so the panel resolution is used
+         * directly without a hardware rotation.
+         */
+        const int16_t width = (int16_t)preset->screen_width;
+        const int16_t height = (int16_t)preset->screen_height;
+        const int16_t col_w = (int16_t)(width / 4);
+        const int16_t top_h = (int16_t)(height / 2);
+
+        geometry->width = preset->screen_width;
+        geometry->height = preset->screen_height;
+
+        /* zone 0: left-top, 1: right-top, 2: left-bottom, 3: right-bottom. */
+        geometry->zones[0].x = 0;
+        geometry->zones[0].y = 0;
+        geometry->zones[0].w = col_w;
+        geometry->zones[0].h = top_h;
+
+        geometry->zones[1].x = (int16_t)(width - col_w);
+        geometry->zones[1].y = 0;
+        geometry->zones[1].w = col_w;
+        geometry->zones[1].h = top_h;
+
+        geometry->zones[2].x = 0;
+        geometry->zones[2].y = top_h;
+        geometry->zones[2].w = col_w;
+        geometry->zones[2].h = (int16_t)(height - top_h);
+
+        geometry->zones[3].x = (int16_t)(width - col_w);
+        geometry->zones[3].y = top_h;
+        geometry->zones[3].w = col_w;
+        geometry->zones[3].h = (int16_t)(height - top_h);
+
+        geometry->joystick.x = col_w;
+        geometry->joystick.y = 0;
+        geometry->joystick.w = (int16_t)(width - (2 * col_w));
+        geometry->joystick.h = height;
+        return;
+    }
+
+    /*
+     * "4 buttons on top" (default): four tap zones in a 2x2 grid across the top
+     * third, joystick filling the bottom two thirds.
+     */
+    {
+        const int16_t width = (int16_t)preset->screen_width;
+        const int16_t height = (int16_t)preset->screen_height;
+        const int16_t tap_height = touch_gamepad_tap_area_height(preset);
+        const int16_t cell_w = (int16_t)(width / 2);
+        const int16_t cell_h = (int16_t)(tap_height / 2);
+
+        geometry->width = preset->screen_width;
+        geometry->height = preset->screen_height;
+
+        for (uint8_t i = 0; i < TOUCH_GAMEPAD_TAP_ZONE_COUNT; ++i) {
+            const int16_t row = (int16_t)(i / 2);
+            const int16_t col = (int16_t)(i % 2);
+            geometry->zones[i].x = (int16_t)(col * cell_w);
+            geometry->zones[i].y = (int16_t)(row * cell_h);
+            geometry->zones[i].w = cell_w;
+            geometry->zones[i].h = cell_h;
+        }
+
+        geometry->joystick.x = 0;
+        geometry->joystick.y = tap_height;
+        geometry->joystick.w = width;
+        geometry->joystick.h = (int16_t)(height - tap_height);
+    }
+}
+
+static bool touch_gamepad_rect_contains(const touch_gamepad_rect_t *rect, int16_t x, int16_t y)
+{
+    return (x >= rect->x) && (x < (int16_t)(rect->x + rect->w)) &&
+           (y >= rect->y) && (y < (int16_t)(rect->y + rect->h));
+}
+
+int8_t touch_gamepad_layout_hit(const touch_gamepad_layout_geometry_t *geometry,
+                                int16_t x, int16_t y, bool *in_joystick)
+{
+    if (in_joystick != NULL) {
+        *in_joystick = false;
+    }
+
+    for (uint8_t i = 0; i < TOUCH_GAMEPAD_TAP_ZONE_COUNT; ++i) {
+        if (touch_gamepad_rect_contains(&geometry->zones[i], x, y)) {
+            return (int8_t)i;
+        }
+    }
+
+    if ((in_joystick != NULL) && touch_gamepad_rect_contains(&geometry->joystick, x, y)) {
+        *in_joystick = true;
+    }
+
+    return -1;
 }
 
 bool touch_gamepad_two_finger_active(const touch_gamepad_config_t *config,
@@ -343,6 +463,7 @@ void touch_gamepad_config_set_defaults(touch_gamepad_config_t *config)
     config->theme = TOUCH_GAMEPAD_THEME_BLUE_ON_BLACK;
 #endif
     memcpy(config->tap_buttons, s_default_tap_buttons, sizeof(config->tap_buttons));
+    config->layout = TOUCH_GAMEPAD_LAYOUT_BUTTONS_TOP;
     config->joystick_slide.axis_x = 0;
     config->joystick_slide.axis_y = 1;
     config->joystick_sensitivity = TOUCH_GAMEPAD_SENSITIVITY_DEFAULT;
@@ -495,6 +616,7 @@ bool touch_gamepad_detect_gesture(touch_gamepad_gesture_state_t *state,
 enum {
     TOUCH_GAMEPAD_MAIN_ID_TRANSPORT = 0,
     TOUCH_GAMEPAD_MAIN_ID_THEME,
+    TOUCH_GAMEPAD_MAIN_ID_LAYOUT,
     TOUCH_GAMEPAD_MAIN_ID_SCREEN_UPDATES,
     TOUCH_GAMEPAD_MAIN_ID_TWO_FINGER,
     TOUCH_GAMEPAD_MAIN_ID_SENSITIVITY,
@@ -512,6 +634,7 @@ static uint8_t touch_gamepad_main_menu_layout(const touch_gamepad_board_preset_t
 
     ids[n++] = TOUCH_GAMEPAD_MAIN_ID_TRANSPORT;
     ids[n++] = TOUCH_GAMEPAD_MAIN_ID_THEME;
+    ids[n++] = TOUCH_GAMEPAD_MAIN_ID_LAYOUT;
     ids[n++] = TOUCH_GAMEPAD_MAIN_ID_SCREEN_UPDATES;
     if (preset->supports_multitouch) {
         ids[n++] = TOUCH_GAMEPAD_MAIN_ID_TWO_FINGER;
@@ -593,6 +716,12 @@ static void touch_gamepad_fill_main_row(uint8_t id,
         snprintf(row->label, TOUCH_GAMEPAD_MENU_LABEL_LENGTH, "Color theme");
         snprintf(row->value, TOUCH_GAMEPAD_MENU_VALUE_LENGTH, "%s",
                  config->theme == TOUCH_GAMEPAD_THEME_GREEN_ON_BLACK ? "green" : "blue");
+        row->kind = TOUCH_GAMEPAD_MENU_ROW_CHOICE;
+        break;
+    case TOUCH_GAMEPAD_MAIN_ID_LAYOUT:
+        snprintf(row->label, TOUCH_GAMEPAD_MENU_LABEL_LENGTH, "Screen layout");
+        snprintf(row->value, TOUCH_GAMEPAD_MENU_VALUE_LENGTH, "%s",
+                 config->layout == TOUCH_GAMEPAD_LAYOUT_BUTTONS_SIDES ? "sides" : "top");
         row->kind = TOUCH_GAMEPAD_MENU_ROW_CHOICE;
         break;
     case TOUCH_GAMEPAD_MAIN_ID_SCREEN_UPDATES:
@@ -752,6 +881,11 @@ static touch_gamepad_menu_result_t touch_gamepad_menu_tap_main(touch_gamepad_men
                             ? TOUCH_GAMEPAD_THEME_GREEN_ON_BLACK
                             : TOUCH_GAMEPAD_THEME_BLUE_ON_BLACK;
         return TOUCH_GAMEPAD_MENU_RESULT_THEME_CHANGED;
+    case TOUCH_GAMEPAD_MAIN_ID_LAYOUT:
+        config->layout = (config->layout == TOUCH_GAMEPAD_LAYOUT_BUTTONS_TOP)
+                             ? TOUCH_GAMEPAD_LAYOUT_BUTTONS_SIDES
+                             : TOUCH_GAMEPAD_LAYOUT_BUTTONS_TOP;
+        return TOUCH_GAMEPAD_MENU_RESULT_CHANGED;
     case TOUCH_GAMEPAD_MAIN_ID_SCREEN_UPDATES:
         config->disable_screen_updates = !config->disable_screen_updates;
         return TOUCH_GAMEPAD_MENU_RESULT_CHANGED;
@@ -890,6 +1024,7 @@ void touch_gamepad_log_configuration(const touch_gamepad_config_t *config)
     touch_gamepad_build_mapping_snapshot(config, &snapshot);
     ESP_LOGI(TAG, "Transport: %s", touch_gamepad_transport_name(config->transport_mode));
     ESP_LOGI(TAG, "Theme: %s", touch_gamepad_theme_name(config->theme));
+    ESP_LOGI(TAG, "Layout: %s", touch_gamepad_layout_name(config->layout));
     ESP_LOGI(TAG, "Screen updates: %s", config->disable_screen_updates ? "disabled" : "enabled");
     ESP_LOGI(TAG, "Two-finger input: %s", config->disable_two_finger ? "disabled" : "enabled");
     ESP_LOGI(TAG, "Joystick slide axes: %d,%d", snapshot.joystick_slide.axis_x, snapshot.joystick_slide.axis_y);
