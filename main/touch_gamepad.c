@@ -69,6 +69,9 @@ static const touch_gamepad_board_preset_t s_guition_preset = {
     .screen_width = CONFIG_TOUCH_GAMEPAD_SCREEN_WIDTH,
     .screen_height = CONFIG_TOUCH_GAMEPAD_SCREEN_HEIGHT,
     .default_transport = TOUCH_GAMEPAD_TRANSPORT_BLE,
+    /* Square 480x480 panel: landscape and portrait are identical, so the sides
+     * layout keeps the native orientation. */
+    .sides_layout_landscape = false,
 };
 #else
 static const touch_gamepad_board_preset_t s_waveshare_preset = {
@@ -78,13 +81,61 @@ static const touch_gamepad_board_preset_t s_waveshare_preset = {
     .screen_width = CONFIG_TOUCH_GAMEPAD_SCREEN_WIDTH,
     .screen_height = CONFIG_TOUCH_GAMEPAD_SCREEN_HEIGHT,
     .default_transport = TOUCH_GAMEPAD_TRANSPORT_BLE,
+    /* 320x480 portrait panel: the sides layout is rendered in landscape. */
+    .sides_layout_landscape = true,
 };
 #endif
 
+/*
+ * Layout currently applied to the screen. The gesture engine reads it so raw
+ * touch coordinates are interpreted in the same (portrait or landscape) frame
+ * the display and touch controller are configured for. Defaults to the portrait
+ * "top" layout until app_apply_layout() records the active one.
+ */
+static touch_gamepad_layout_t s_active_layout = TOUCH_GAMEPAD_LAYOUT_BUTTONS_TOP;
+
+bool touch_gamepad_layout_is_landscape(const touch_gamepad_board_preset_t *preset,
+                                       touch_gamepad_layout_t layout)
+{
+    return (layout == TOUCH_GAMEPAD_LAYOUT_BUTTONS_SIDES) && preset->sides_layout_landscape;
+}
+
+void touch_gamepad_effective_screen_size(const touch_gamepad_board_preset_t *preset,
+                                         touch_gamepad_layout_t layout,
+                                         uint16_t *width, uint16_t *height)
+{
+    if (touch_gamepad_layout_is_landscape(preset, layout)) {
+        *width = preset->screen_height;
+        *height = preset->screen_width;
+    } else {
+        *width = preset->screen_width;
+        *height = preset->screen_height;
+    }
+}
+
+void touch_gamepad_set_active_layout(touch_gamepad_layout_t layout)
+{
+    s_active_layout = layout;
+}
+
+/* Effective logical screen size for the active layout (see
+ * touch_gamepad_effective_screen_size). Used by the gesture helpers so corner
+ * detection and the tap band match the orientation the touch is reported in. */
+static void touch_gamepad_active_screen_size(const touch_gamepad_board_preset_t *preset,
+                                             int16_t *width, int16_t *height)
+{
+    uint16_t w = 0;
+    uint16_t h = 0;
+    touch_gamepad_effective_screen_size(preset, s_active_layout, &w, &h);
+    *width = (int16_t)w;
+    *height = (int16_t)h;
+}
+
 static uint8_t touch_gamepad_identify_corner(const touch_gamepad_point_t *point, const touch_gamepad_board_preset_t *preset)
 {
-    const int16_t width = (int16_t)preset->screen_width;
-    const int16_t height = (int16_t)preset->screen_height;
+    int16_t width = 0;
+    int16_t height = 0;
+    touch_gamepad_active_screen_size(preset, &width, &height);
     const int16_t margin = CONFIG_TOUCH_GAMEPAD_CORNER_MARGIN;
 
     if ((point->x <= margin) && (point->y >= (height - margin))) {
@@ -123,11 +174,26 @@ static bool touch_gamepad_is_tap(const touch_gamepad_touch_frame_t *frame)
     return true;
 }
 
+/* Height of the tap-zone band in the active layout's effective frame. Matches
+ * touch_gamepad_tap_area_height() for portrait layouts and follows the swapped
+ * height in landscape so the corner/slide gating stays consistent with the
+ * frame the touch is reported in. */
+static int16_t touch_gamepad_active_tap_height(const touch_gamepad_board_preset_t *preset)
+{
+    int16_t width = 0;
+    int16_t height = 0;
+    touch_gamepad_active_screen_size(preset, &width, &height);
+    return (int16_t)(height / 3);
+}
+
 static uint8_t touch_gamepad_upper_half_zone(const touch_gamepad_point_t *point, const touch_gamepad_board_preset_t *preset)
 {
-    const int16_t tap_height = touch_gamepad_tap_area_height(preset);
+    int16_t width = 0;
+    int16_t height = 0;
+    touch_gamepad_active_screen_size(preset, &width, &height);
+    const int16_t tap_height = (int16_t)(height / 3);
     const int16_t row_height = (int16_t)(tap_height / 2);
-    const int16_t column_width = (int16_t)(preset->screen_width / 2U);
+    const int16_t column_width = (int16_t)(width / 2);
     const uint8_t row = (point->y >= row_height) ? 1U : 0U;
     const uint8_t column = (point->x >= column_width) ? 1U : 0U;
 
@@ -137,7 +203,7 @@ static uint8_t touch_gamepad_upper_half_zone(const touch_gamepad_point_t *point,
 static bool touch_gamepad_all_points_in_upper_half(const touch_gamepad_touch_frame_t *frame,
                                                    const touch_gamepad_board_preset_t *preset)
 {
-    const int16_t tap_height = touch_gamepad_tap_area_height(preset);
+    const int16_t tap_height = touch_gamepad_active_tap_height(preset);
     uint8_t index;
 
     for (index = 0; index < frame->finger_count; ++index) {
@@ -152,7 +218,7 @@ static bool touch_gamepad_all_points_in_upper_half(const touch_gamepad_touch_fra
 static bool touch_gamepad_all_points_in_lower_half(const touch_gamepad_touch_frame_t *frame,
                                                    const touch_gamepad_board_preset_t *preset)
 {
-    const int16_t tap_height = touch_gamepad_tap_area_height(preset);
+    const int16_t tap_height = touch_gamepad_active_tap_height(preset);
     uint8_t index;
 
     for (index = 0; index < frame->finger_count; ++index) {
@@ -281,18 +347,23 @@ void touch_gamepad_compute_layout(const touch_gamepad_board_preset_t *preset,
     if (layout == TOUCH_GAMEPAD_LAYOUT_BUTTONS_SIDES) {
         /*
          * "4 buttons on the sides": two zones stacked on the left border, two on
-         * the right border, and a whole-height joystick column in the middle.
-         * This layout is drawn in portrait (height >= width); both supported
-         * boards are already portrait or square, so the panel resolution is used
-         * directly without a hardware rotation.
+         * the right border, and a whole-height joystick column in the middle
+         * that takes 70% of the screen width (the two side columns share the
+         * remaining 30%). On boards that opt in (sides_layout_landscape) the
+         * layout is drawn in landscape: the effective width/height swap the panel
+         * axes and display.c / touchpad.c rotate the panel and touch to match.
          */
-        const int16_t width = (int16_t)preset->screen_width;
-        const int16_t height = (int16_t)preset->screen_height;
-        const int16_t col_w = (int16_t)(width / 4);
+        uint16_t eff_w = 0;
+        uint16_t eff_h = 0;
+        touch_gamepad_effective_screen_size(preset, layout, &eff_w, &eff_h);
+        const int16_t width = (int16_t)eff_w;
+        const int16_t height = (int16_t)eff_h;
+        const int16_t joystick_w = (int16_t)(((int32_t)width * 70) / 100);
+        const int16_t col_w = (int16_t)((width - joystick_w) / 2);
         const int16_t top_h = (int16_t)(height / 2);
 
-        geometry->width = preset->screen_width;
-        geometry->height = preset->screen_height;
+        geometry->width = eff_w;
+        geometry->height = eff_h;
 
         /* zone 0: left-top, 1: right-top, 2: left-bottom, 3: right-bottom. */
         geometry->zones[0].x = 0;

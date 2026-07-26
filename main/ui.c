@@ -82,8 +82,19 @@ static void ui_apply_layout_locked(const touch_gamepad_config_t *config,
                                    const touch_gamepad_board_preset_t *preset)
 {
     touch_gamepad_layout_geometry_t geo;
+    uint16_t screen_w = 0;
+    uint16_t screen_h = 0;
 
     touch_gamepad_compute_layout(preset, config->layout, &geo);
+    touch_gamepad_effective_screen_size(preset, config->layout, &screen_w, &screen_h);
+
+    /* Resize the screen (and, if it exists, the centered menu overlay) to the
+     * layout's effective frame so a portrait/landscape switch takes effect. */
+    lv_obj_set_size(s_screen, screen_w, screen_h);
+    if (s_menu_overlay != NULL) {
+        lv_obj_set_size(s_menu_overlay, screen_w - 20, screen_h - 20);
+        lv_obj_center(s_menu_overlay);
+    }
 
     for (int i = 0; i < UI_TAP_ZONE_COUNT; ++i) {
         lv_obj_set_size(s_zones[i],
@@ -190,7 +201,12 @@ esp_err_t ui_init(const touch_gamepad_config_t *config,
 
     s_screen = lv_obj_create(NULL);
     lv_obj_remove_style_all(s_screen);
-    lv_obj_set_size(s_screen, preset->screen_width, preset->screen_height);
+    {
+        uint16_t screen_w = 0;
+        uint16_t screen_h = 0;
+        touch_gamepad_effective_screen_size(preset, config->layout, &screen_w, &screen_h);
+        lv_obj_set_size(s_screen, screen_w, screen_h);
+    }
     lv_obj_clear_flag(s_screen, LV_OBJ_FLAG_SCROLLABLE);
 
     for (int i = 0; i < UI_TAP_ZONE_COUNT; ++i) {
@@ -380,9 +396,14 @@ void ui_hide_joystick(void)
 
 static void ui_menu_create_overlay_locked(const touch_gamepad_board_preset_t *preset)
 {
+    (void)preset;
     s_menu_overlay = lv_obj_create(s_screen);
     lv_obj_remove_style_all(s_menu_overlay);
-    lv_obj_set_size(s_menu_overlay, preset->screen_width - 20, preset->screen_height - 20);
+    /* Size to the current (possibly landscape) screen frame, not the raw panel
+     * resolution, so the centered overlay fits both orientations. */
+    lv_obj_set_size(s_menu_overlay,
+                    lv_obj_get_width(s_screen) - 20,
+                    lv_obj_get_height(s_screen) - 20);
     lv_obj_center(s_menu_overlay);
     lv_obj_set_style_border_width(s_menu_overlay, 3, 0);
     lv_obj_set_style_radius(s_menu_overlay, 12, 0);

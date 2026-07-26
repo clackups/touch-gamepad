@@ -82,10 +82,18 @@ static touch_gamepad_layout_geometry_t s_geometry;
 static bool s_two_finger_active;
 
 /* Recompute the layout geometry from the active config and mirror it to the UI
- * so the tap zones and joystick are drawn where gameplay expects them. */
+ * so the tap zones and joystick are drawn where gameplay expects them. The
+ * display and touch controller are switched to the layout's orientation
+ * (portrait, or landscape for the "sides" layout on capable boards) first so the
+ * UI is positioned in the same frame gameplay classifies touches against. */
 static void app_apply_layout(void)
 {
+    const bool landscape = touch_gamepad_layout_is_landscape(s_preset, s_config.layout);
+
+    touch_gamepad_set_active_layout(s_config.layout);
     touch_gamepad_compute_layout(s_preset, s_config.layout, &s_geometry);
+    display_set_layout_orientation(landscape);
+    touchpad_set_orientation(landscape);
     ui_set_layout(&s_config, s_preset);
 }
 
@@ -562,6 +570,10 @@ void app_main(void)
 
     ESP_ERROR_CHECK(waveshare_board_bringup());
     ESP_ERROR_CHECK(display_init(NULL));
+    /* Apply the persisted layout's orientation before the UI is built so the
+     * first frame is rendered in the correct (portrait or landscape) frame. */
+    touch_gamepad_set_active_layout(s_config.layout);
+    display_set_layout_orientation(touch_gamepad_layout_is_landscape(s_preset, s_config.layout));
     ESP_ERROR_CHECK(ui_init(&s_config, s_preset));
     /* Apply the effective two-finger state so the tap zones start with the
      * correct one/two-finger label layout for this board and configuration. */

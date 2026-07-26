@@ -37,11 +37,16 @@ emulate a BLE or USB gamepad.
   layout" menu row. "4 buttons on top" places the four tap zones in a 2x2 grid
   across the top third with the joystick in the bottom two thirds. "4 buttons on
   the sides" places two tap zones on the left border and two on the right border
-  with the joystick occupying the whole-height middle column; this layout is
-  drawn in portrait (both supported boards are already portrait or square, so no
-  panel rotation is needed). Zone/joystick geometry is resolved centrally by
-  touch_gamepad_compute_layout()/touch_gamepad_layout_hit() so the gesture code
-  and the UI agree.
+  with the joystick occupying the whole-height middle column, sized to 70% of
+  the screen width. The "sides" layout is drawn in landscape on boards whose
+  preset sets sides_layout_landscape (the Waveshare 3.5B): the effective
+  width/height swap the panel axes and display.c / touchpad.c rotate the panel
+  and touch 90 degrees at runtime (display_set_layout_orientation() /
+  touchpad_set_orientation()), while the "top" layout stays portrait. The square
+  Guition panel keeps its native orientation for every layout. Zone/joystick
+  geometry is resolved centrally by touch_gamepad_compute_layout()/
+  touch_gamepad_layout_hit() (using touch_gamepad_effective_screen_size() for the
+  landscape swap) so the gesture code and the UI agree.
 - Keep the tap zones mapped so touching a zone presses its bound button and
   lifting the finger releases it (real-time hold), and the zone lights up while
   held. Each zone shows its current assignments: the one-finger button on the

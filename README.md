@@ -47,8 +47,11 @@ depend on the selected **screen layout** (see the configuration menu):
   grid and the joystick fills the bottom two thirds.
 - `4 buttons on the sides`: two tap zones stack along the left border and two
   along the right border, and the joystick occupies the whole-height middle
-  column. This layout is drawn in portrait; both supported boards are already
-  portrait or square, so no panel rotation is required.
+  column, which takes 70% of the screen width (the two side columns share the
+  remaining 30%). On the Waveshare 3.5B this layout is drawn in landscape (the
+  panel's long edge becomes horizontal); the display and touch are rotated 90
+  degrees to match. The square Guition panel keeps its native orientation. The
+  `4 buttons on top` layout is always drawn in portrait.
 
 - Tap zones
   - Touching a zone presses the gamepad button bound to that zone and lifting the

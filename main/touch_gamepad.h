@@ -90,6 +90,14 @@ typedef struct {
     uint16_t screen_width;
     uint16_t screen_height;
     touch_gamepad_transport_t default_transport;
+    /*
+     * When true the "4 buttons on the sides" layout is rendered in landscape
+     * (the panel's long edge becomes the horizontal axis) while the "4 buttons
+     * on top" layout stays portrait. Boards whose panel is square (or already
+     * landscape) leave this false and keep the native orientation for every
+     * layout.
+     */
+    bool sides_layout_landscape;
 } touch_gamepad_board_preset_t;
 
 typedef struct {
@@ -111,8 +119,8 @@ typedef struct {
  * Resolved on-screen geometry for the selected layout. The four zone rectangles
  * and the joystick rectangle tile the screen without gaps, so any touch point
  * falls into exactly one region. width/height are the effective screen size for
- * the layout (both supported boards are portrait or square, so this matches the
- * panel resolution).
+ * the layout: the panel resolution for portrait layouts, or the panel
+ * resolution with the axes swapped for a landscape layout.
  */
 typedef struct {
     touch_gamepad_rect_t zones[TOUCH_GAMEPAD_TAP_ZONE_COUNT];
@@ -194,10 +202,35 @@ const char *touch_gamepad_theme_name(touch_gamepad_theme_t theme);
 const char *touch_gamepad_layout_name(touch_gamepad_layout_t layout);
 
 /*
+ * True when the given layout is drawn in landscape on this board (only the "4
+ * buttons on the sides" layout, and only when the preset opts in via
+ * sides_layout_landscape). The "4 buttons on top" layout is always portrait.
+ */
+bool touch_gamepad_layout_is_landscape(const touch_gamepad_board_preset_t *preset,
+                                       touch_gamepad_layout_t layout);
+
+/*
+ * Effective logical screen size for a layout. Matches the panel resolution for
+ * portrait layouts; for a landscape layout the width and height are swapped so
+ * the panel's long edge becomes the horizontal axis.
+ */
+void touch_gamepad_effective_screen_size(const touch_gamepad_board_preset_t *preset,
+                                         touch_gamepad_layout_t layout,
+                                         uint16_t *width, uint16_t *height);
+
+/*
+ * Record the layout currently applied to the screen. The gesture engine uses it
+ * to interpret raw touch coordinates in the same (portrait or landscape) frame
+ * the display and touch controller are configured for.
+ */
+void touch_gamepad_set_active_layout(touch_gamepad_layout_t layout);
+
+/*
  * Resolve the on-screen geometry (four tap-zone rectangles and the joystick
  * rectangle) for the given board preset and layout. The "4 buttons on the
- * sides" layout is drawn in portrait; both supported boards are already portrait
- * or square so no panel rotation is required.
+ * sides" layout gives the joystick 70% of the screen width and is drawn in
+ * landscape on boards whose preset opts in (sides_layout_landscape); the "4
+ * buttons on top" layout is always portrait.
  */
 void touch_gamepad_compute_layout(const touch_gamepad_board_preset_t *preset,
                                   touch_gamepad_layout_t layout,
