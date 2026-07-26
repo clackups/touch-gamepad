@@ -74,9 +74,20 @@ static touch_gamepad_menu_state_t s_menu;
 static touch_gamepad_gesture_state_t s_gesture_state;
 static app_live_state_t s_live;
 static const touch_gamepad_board_preset_t *s_preset;
+/* Resolved on-screen geometry for the active layout. Recomputed whenever the
+ * layout changes so gameplay classification matches what the UI draws. */
+static touch_gamepad_layout_geometry_t s_geometry;
 /* Cached effective two-finger state (board supports it AND user enabled it).
  * When false, a zone with any number of fingers presses its one-finger button. */
 static bool s_two_finger_active;
+
+/* Recompute the layout geometry from the active config and mirror it to the UI
+ * so the tap zones and joystick are drawn where gameplay expects them. */
+static void app_apply_layout(void)
+{
+    touch_gamepad_compute_layout(s_preset, s_config.layout, &s_geometry);
+    ui_set_layout(&s_config, s_preset);
+}
 
 /* Recompute the effective two-finger state from the active config and mirror it
  * to the UI so the tap zones show the right assignments. */
@@ -189,25 +200,20 @@ static void app_gameplay_release_all(void)
  */
 static void app_gameplay_update(const touch_gamepad_point_t *points, uint8_t count)
 {
-    const int16_t width = (int16_t)s_preset->screen_width;
-    const int16_t height = (int16_t)s_preset->screen_height;
-    const int16_t tap_height = touch_gamepad_tap_area_height(s_preset);
-    const int16_t joystick_height = (int16_t)(height - tap_height);
-
     uint8_t zone_fingers[APP_TAP_ZONE_COUNT] = { 0, 0, 0, 0 };
     bool joystick_touched = false;
     touch_gamepad_point_t joystick = { 0, 0 };
 
     for (uint8_t i = 0; i < count; ++i) {
-        if (points[i].y < tap_height) {
-            const uint8_t row = (points[i].y >= (int16_t)(tap_height / 2)) ? 1U : 0U;
-            const uint8_t col = (points[i].x >= (int16_t)(width / 2)) ? 1U : 0U;
-            const uint8_t zone = (uint8_t)((row * 2U) + col);
+        bool in_joystick = false;
+        const int8_t zone = touch_gamepad_layout_hit(&s_geometry, points[i].x, points[i].y, &in_joystick);
+
+        if ((zone >= 0) && (zone < APP_TAP_ZONE_COUNT)) {
             if (zone_fingers[zone] < 0xFFU) {
                 zone_fingers[zone]++;
             }
-        } else if (!joystick_touched) {
-            /* One-finger joystick: latch onto the first lower-area finger and
+        } else if (in_joystick && !joystick_touched) {
+            /* One-finger joystick: latch onto the first joystick-area finger and
              * ignore any others. */
             joystick_touched = true;
             joystick = points[i];
@@ -245,12 +251,12 @@ static void app_gameplay_update(const touch_gamepad_point_t *points, uint8_t cou
     }
 
     if (joystick_touched) {
-        const int16_t center_x = (int16_t)(width / 2);
-        const int16_t center_y = (int16_t)(tap_height + (joystick_height / 2));
+        const int16_t center_x = (int16_t)(s_geometry.joystick.x + (s_geometry.joystick.w / 2));
+        const int16_t center_y = (int16_t)(s_geometry.joystick.y + (s_geometry.joystick.h / 2));
         const int16_t delta_x = (int16_t)(joystick.x - center_x);
         const int16_t delta_y = (int16_t)(joystick.y - center_y);
-        const int8_t value_x = app_scale_axis(delta_x, s_preset->screen_width);
-        const int8_t value_y = app_scale_axis(delta_y, (uint16_t)joystick_height);
+        const int8_t value_x = app_scale_axis(delta_x, (uint16_t)s_geometry.joystick.w);
+        const int8_t value_y = app_scale_axis(delta_y, (uint16_t)s_geometry.joystick.h);
 
         if (!s_live.joystick_active || (value_x != s_live.axis_x) || (value_y != s_live.axis_y)) {
             const touch_gamepad_axis_binding_t *binding = app_slide_binding();
@@ -313,6 +319,7 @@ static void app_menu_save(void)
     ui_set_theme(s_config.theme);
     ui_set_screen_updates(!s_config.disable_screen_updates);
     app_apply_two_finger();
+    app_apply_layout();
     ui_set_zone_bindings(&s_config);
     if (s_config.transport_mode != previous_transport) {
         app_switch_transport();
@@ -534,6 +541,8 @@ void app_main(void)
     /* Apply the effective two-finger state so the tap zones start with the
      * correct one/two-finger label layout for this board and configuration. */
     app_apply_two_finger();
+    /* Resolve the layout geometry and position the tap zones / joystick. */
+    app_apply_layout();
     ui_set_zone_bindings(&s_config);
     err = touchpad_init();
     if (err != ESP_OK) {

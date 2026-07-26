@@ -68,7 +68,40 @@ static bool s_two_finger_enabled = true;
  * item height so each row is a comfortable one-finger touch target. */
 #define UI_MENU_ROW_HEIGHT 48
 
+/* Margin between a region's logical rectangle edge and the drawn widget, and the
+ * total size reduction (both edges) applied so adjacent regions do not overlap. */
+#define UI_REGION_MARGIN 2
+#define UI_REGION_INSET 4
+
 static ui_theme_colors_t s_colors;
+
+/* Position and size the tap zones and joystick surface for the configured
+ * layout. The child widgets of the joystick surface (center dot, marker, vector,
+ * status) use relative alignment and follow the surface automatically. */
+static void ui_apply_layout_locked(const touch_gamepad_config_t *config,
+                                   const touch_gamepad_board_preset_t *preset)
+{
+    touch_gamepad_layout_geometry_t geo;
+
+    touch_gamepad_compute_layout(preset, config->layout, &geo);
+
+    for (int i = 0; i < UI_TAP_ZONE_COUNT; ++i) {
+        lv_obj_set_size(s_zones[i],
+                        geo.zones[i].w - UI_REGION_INSET,
+                        geo.zones[i].h - UI_REGION_INSET);
+        lv_obj_set_pos(s_zones[i],
+                       geo.zones[i].x + UI_REGION_MARGIN,
+                       geo.zones[i].y + UI_REGION_MARGIN);
+    }
+
+    lv_obj_set_size(s_slide_area,
+                    geo.joystick.w - UI_REGION_INSET,
+                    geo.joystick.h - UI_REGION_INSET);
+    lv_obj_set_pos(s_slide_area,
+                   geo.joystick.x + UI_REGION_MARGIN,
+                   geo.joystick.y + UI_REGION_MARGIN);
+}
+
 
 static ui_theme_colors_t ui_theme_lookup(touch_gamepad_theme_t theme)
 {
@@ -160,19 +193,9 @@ esp_err_t ui_init(const touch_gamepad_config_t *config,
     lv_obj_set_size(s_screen, preset->screen_width, preset->screen_height);
     lv_obj_clear_flag(s_screen, LV_OBJ_FLAG_SCROLLABLE);
 
-    const int32_t width = preset->screen_width;
-    const int32_t tap_height = touch_gamepad_tap_area_height(preset);
-    const int32_t joystick_height = preset->screen_height - tap_height;
-    const int32_t cell_w = width / 2;
-    const int32_t cell_h = tap_height / 2;
-
     for (int i = 0; i < UI_TAP_ZONE_COUNT; ++i) {
-        const int32_t row = i / 2;
-        const int32_t col = i % 2;
         s_zones[i] = lv_obj_create(s_screen);
         lv_obj_remove_style_all(s_zones[i]);
-        lv_obj_set_size(s_zones[i], cell_w - 4, cell_h - 4);
-        lv_obj_set_pos(s_zones[i], col * cell_w + 2, row * cell_h + 2);
         lv_obj_set_style_border_width(s_zones[i], 2, 0);
         lv_obj_set_style_radius(s_zones[i], 8, 0);
         lv_obj_clear_flag(s_zones[i], LV_OBJ_FLAG_SCROLLABLE);
@@ -189,11 +212,12 @@ esp_err_t ui_init(const touch_gamepad_config_t *config,
 
     s_slide_area = lv_obj_create(s_screen);
     lv_obj_remove_style_all(s_slide_area);
-    lv_obj_set_size(s_slide_area, width - 4, joystick_height - 4);
-    lv_obj_set_pos(s_slide_area, 2, tap_height + 2);
     lv_obj_set_style_border_width(s_slide_area, 2, 0);
     lv_obj_set_style_radius(s_slide_area, 8, 0);
     lv_obj_clear_flag(s_slide_area, LV_OBJ_FLAG_SCROLLABLE);
+
+    /* Size and position the tap zones and joystick surface for the layout. */
+    ui_apply_layout_locked(config, preset);
 
     /*
      * The bottom two thirds act as an analog joystick. Draw the vector from the
@@ -238,6 +262,16 @@ void ui_set_theme(touch_gamepad_theme_t theme)
     }
     s_colors = ui_theme_lookup(theme);
     ui_apply_theme_locked();
+    display_unlock();
+}
+
+void ui_set_layout(const touch_gamepad_config_t *config,
+                   const touch_gamepad_board_preset_t *preset)
+{
+    if (!display_lock(-1)) {
+        return;
+    }
+    ui_apply_layout_locked(config, preset);
     display_unlock();
 }
 
