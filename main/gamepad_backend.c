@@ -20,7 +20,7 @@ static const char *TAG = "gamepad_backend";
 
 /*
  * Logical gamepad state maintained by the application: a bit per named button
- * and four signed 8-bit axes. It is translated into the Xbox Wireless
+ * and six signed 8-bit axes. It is translated into the Xbox Wireless
  * Controller input report by gamepad_backend_build_report() at send time.
  */
 static uint16_t s_buttons;
@@ -54,6 +54,8 @@ static void gamepad_backend_build_report(gamepad_report_t *report)
     report->y = gamepad_backend_axis_to_stick(s_axes[1]);
     report->z = gamepad_backend_axis_to_stick(s_axes[2]);
     report->rz = gamepad_backend_axis_to_stick(s_axes[3]);
+    report->rx = gamepad_backend_axis_to_stick(s_axes[4]);
+    report->ry = gamepad_backend_axis_to_stick(s_axes[5]);
 
     uint16_t xbox_buttons = 0;
     if (s_buttons & (1U << 0)) {

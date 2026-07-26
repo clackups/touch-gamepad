@@ -8,8 +8,15 @@
  * button and axis mapping. Keeping a single descriptor guarantees the host sees
  * an identical device regardless of the active transport.
  *
+ * The report map and the input report carry two extra 16-bit axes (Rx and Ry)
+ * appended after the genuine Xbox fields. Hosts that map an Xbox pad by its
+ * fixed report layout are unaffected (the leading 16 bytes are byte identical),
+ * while hosts that parse the report map can drive their right stick from the
+ * Rx/Ry usages, which is what the "Buttons and axes" menu offers as an
+ * alternative to the Xbox-native Z/Rz right stick.
+ *
  * The application still works with a simple logical model (a bitmask of named
- * buttons and four signed 8-bit axes); gamepad_backend.c translates that model
+ * buttons and six signed 8-bit axes); gamepad_backend.c translates that model
  * into the Xbox input report at send time.
  *
  * ASCII only. See AGENTS.md.
@@ -23,7 +30,7 @@ extern "C" {
 #endif
 
 /* Logical model exposed to the rest of the firmware (tap/slide bindings). */
-#define GAMEPAD_AXIS_COUNT 4
+#define GAMEPAD_AXIS_COUNT 6
 #define GAMEPAD_BUTTON_COUNT 16
 
 /* Report IDs declared by the Xbox report map. */
@@ -70,12 +77,15 @@ typedef struct __attribute__((packed)) {
     uint8_t hat;           /* D-pad hat switch (4 bits + 4 bits padding) */
     uint16_t buttons;      /* 15 buttons + 1 bit padding */
     uint8_t share;         /* Record/Share button (1 bit + 7 bits padding) */
+    uint16_t rx;           /* Alternate right stick X (0..65535, center 0x8000) */
+    uint16_t ry;           /* Alternate right stick Y (0..65535, center 0x8000) */
 } gamepad_report_t;
 
 /*
- * Xbox Wireless Controller (model 1914) HID report descriptor, reused verbatim
- * by the BLE HID report map and the USB HID interface. It declares a gamepad
- * input report (ID 1) and a rumble output report (ID 3).
+ * Xbox Wireless Controller (model 1914) HID report descriptor, reused by the
+ * BLE HID report map and the USB HID interface. It declares a gamepad input
+ * report (ID 1) and a rumble output report (ID 3). The only deviation from the
+ * genuine controller is the trailing Rx/Ry axis pair described above.
  */
 #define GAMEPAD_HID_REPORT_DESCRIPTOR                                          \
     0x05, 0x01,       /* Usage Page (Generic Desktop) */                      \
@@ -169,6 +179,17 @@ typedef struct __attribute__((packed)) {
     0x75, 0x07,       /*   Report Size (7) */                                 \
     0x95, 0x01,       /*   Report Count (1) */                                \
     0x81, 0x03,       /*   Input (Const,Var,Abs) padding */                   \
+    0x05, 0x01,       /*   Usage Page (Generic Desktop) */                    \
+    0x09, 0x01,       /*   Usage (Pointer) */                                 \
+    0xA1, 0x00,       /*   Collection (Physical) */                           \
+    0x09, 0x33,       /*     Usage (Rx) */                                    \
+    0x09, 0x34,       /*     Usage (Ry) */                                    \
+    0x15, 0x00,       /*     Logical Minimum (0) */                           \
+    0x27, 0xFF, 0xFF, 0x00, 0x00, /*     Logical Maximum (65535) */           \
+    0x95, 0x02,       /*     Report Count (2) */                              \
+    0x75, 0x10,       /*     Report Size (16) */                              \
+    0x81, 0x02,       /*     Input (Data,Var,Abs) */                          \
+    0xC0,             /*   End Collection */                                  \
     0x05, 0x0F,       /*   Usage Page (Physical Interface Device) */          \
     0x09, 0x21,       /*   Usage (Set Effect Report) */                       \
     0x85, GAMEPAD_HID_OUTPUT_REPORT_ID, /*   Report ID (3) */                 \

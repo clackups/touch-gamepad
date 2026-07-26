@@ -7,7 +7,10 @@ resulting buttons and joystick axes over BLE HID or (on capable boards) USB HID.
 
 The firmware presents itself to the host as a Microsoft Xbox Wireless Controller
 (VID 0x045E, PID 0x0B13), so it is recognised and mapped like a standard Xbox
-gamepad. The BLE transport advertises as "Xbox Wireless Controller XXXX", where
+gamepad. The input report carries the genuine Xbox fields plus a trailing Rx/Ry
+axis pair, which hosts that read the HID report map can use as the right stick
+(see the mapping sub-menu below); the leading bytes stay byte identical to the
+genuine controller report. The BLE transport advertises as "Xbox Wireless Controller XXXX", where
 XXXX is the last two octets of the Bluetooth MAC address as a 4-digit hex
 number, so several gamepads in radio range can be told apart.
 
@@ -126,7 +129,11 @@ Mapping sub-menu rows:
 
 - Eight `Zone N M-finger` choice rows, each rotating through the gamepad button
   bound to that tap (one- and two-finger taps edit separate bindings).
-- A `Joystick axes` choice row that rotates the joystick's axis pair.
+- A `Joystick axes` choice row that rotates the joystick's axis pair through
+  `X/Y`, `Z/Rz`, `Rx/Ry`, `X/Z` and `Y/Rz`. `X/Y` is the Xbox left stick and
+  `Z/Rz` the Xbox-native right stick. Hosts that map the pad from the HID report
+  map instead of the fixed Xbox report layout usually expect the right stick on
+  `Rx/Ry`; pick that pair when `Z/Rz` is not recognised as the right stick.
 - Save returns to the main menu keeping the mapping edits; Cancel returns to the
   main menu discarding the mapping edits made in the sub-menu.
 
