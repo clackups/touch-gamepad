@@ -394,9 +394,8 @@ void ui_hide_joystick(void)
     display_unlock();
 }
 
-static void ui_menu_create_overlay_locked(const touch_gamepad_board_preset_t *preset)
+static void ui_menu_create_overlay_locked(void)
 {
-    (void)preset;
     s_menu_overlay = lv_obj_create(s_screen);
     lv_obj_remove_style_all(s_menu_overlay);
     /* Size to the current (possibly landscape) screen frame, not the raw panel
@@ -441,7 +440,7 @@ void ui_show_menu(const touch_gamepad_menu_state_t *menu,
     touch_gamepad_menu_build_view(menu, config, preset, &view);
 
     if (s_menu_overlay == NULL) {
-        ui_menu_create_overlay_locked(preset);
+        ui_menu_create_overlay_locked();
     }
 
     lv_obj_set_style_bg_color(s_menu_overlay, s_colors.background, 0);

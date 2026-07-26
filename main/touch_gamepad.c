@@ -16,6 +16,9 @@
 #define TOUCH_GAMEPAD_SLIDE_DISTANCE_MINIMUM 24
 #define TOUCH_GAMEPAD_TAP_DISTANCE_LIMIT_SQUARED (TOUCH_GAMEPAD_TAP_DISTANCE_LIMIT * TOUCH_GAMEPAD_TAP_DISTANCE_LIMIT)
 #define TOUCH_GAMEPAD_SLIDE_DISTANCE_MINIMUM_SQUARED (TOUCH_GAMEPAD_SLIDE_DISTANCE_MINIMUM * TOUCH_GAMEPAD_SLIDE_DISTANCE_MINIMUM)
+/* Fraction of the screen width given to the joystick area in the "4 buttons on
+ * the sides" layout; the two side columns share the remaining width. */
+#define TOUCH_GAMEPAD_SIDES_JOYSTICK_WIDTH_PERCENT 70
 
 static const char *TAG = "touch_gamepad";
 
@@ -358,7 +361,7 @@ void touch_gamepad_compute_layout(const touch_gamepad_board_preset_t *preset,
         touch_gamepad_effective_screen_size(preset, layout, &eff_w, &eff_h);
         const int16_t width = (int16_t)eff_w;
         const int16_t height = (int16_t)eff_h;
-        const int16_t joystick_w = (int16_t)(((int32_t)width * 70) / 100);
+        const int16_t joystick_w = (int16_t)(((int32_t)width * TOUCH_GAMEPAD_SIDES_JOYSTICK_WIDTH_PERCENT) / 100);
         const int16_t col_w = (int16_t)((width - joystick_w) / 2);
         const int16_t top_h = (int16_t)(height / 2);
 
