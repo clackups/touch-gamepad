@@ -23,22 +23,41 @@ static const char *TAG = "usb_gamepad";
 
 static const uint8_t s_hid_report_descriptor[] = { GAMEPAD_HID_REPORT_DESCRIPTOR };
 
+/* Present the USB device as a Microsoft Xbox Wireless Controller. */
+static const tusb_desc_device_t s_device_descriptor = {
+    .bLength = sizeof(tusb_desc_device_t),
+    .bDescriptorType = TUSB_DESC_DEVICE,
+    .bcdUSB = 0x0200,
+    .bDeviceClass = 0x00,
+    .bDeviceSubClass = 0x00,
+    .bDeviceProtocol = 0x00,
+    .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE,
+    .idVendor = GAMEPAD_HID_VENDOR_ID,
+    .idProduct = GAMEPAD_HID_PRODUCT_ID,
+    .bcdDevice = GAMEPAD_HID_VERSION,
+    .iManufacturer = 0x01,
+    .iProduct = 0x02,
+    .iSerialNumber = 0x03,
+    .bNumConfigurations = 0x01,
+};
+
 static const char *s_string_descriptor[5] = {
-    (char[]){ 0x09, 0x04 },  /* 0: language id (English) */
-    "touch-gamepad",         /* 1: manufacturer */
-    "Touch Gamepad",         /* 2: product */
-    "0001",                  /* 3: serial */
-    "Touch Gamepad HID",     /* 4: HID interface */
+    (char[]){ 0x09, 0x04 },              /* 0: language id (English) */
+    GAMEPAD_HID_MANUFACTURER_NAME,       /* 1: manufacturer */
+    GAMEPAD_HID_PRODUCT_NAME,            /* 2: product */
+    "0001",                              /* 3: serial */
+    GAMEPAD_HID_PRODUCT_NAME " HID",     /* 4: HID interface */
 };
 
 #define USB_GAMEPAD_ITF_COUNT 1
 #define USB_GAMEPAD_EP_IN 0x81
+#define USB_GAMEPAD_EP_SIZE 64
 
 static const uint8_t s_configuration_descriptor[] = {
     TUD_CONFIG_DESCRIPTOR(1, USB_GAMEPAD_ITF_COUNT, 0,
                           (TUD_CONFIG_DESC_LEN + TUD_HID_DESC_LEN), 0, 100),
     TUD_HID_DESCRIPTOR(0, 4, false, sizeof(s_hid_report_descriptor),
-                       USB_GAMEPAD_EP_IN, 16, 10),
+                       USB_GAMEPAD_EP_IN, USB_GAMEPAD_EP_SIZE, 10),
 };
 
 /* TinyUSB HID callbacks. */
@@ -72,7 +91,7 @@ void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_
 esp_err_t usb_gamepad_start(void)
 {
     const tinyusb_config_t tusb_cfg = {
-        .device_descriptor = NULL,
+        .device_descriptor = &s_device_descriptor,
         .string_descriptor = s_string_descriptor,
         .string_descriptor_count = sizeof(s_string_descriptor) / sizeof(s_string_descriptor[0]),
         .external_phy = false,
@@ -105,7 +124,7 @@ void usb_gamepad_send(const gamepad_report_t *report)
         return;
     }
 
-    tud_hid_report(0, report, sizeof(*report));
+    tud_hid_report(GAMEPAD_HID_INPUT_REPORT_ID, report, sizeof(*report));
 }
 
 #else /* !CONFIG_TOUCH_GAMEPAD_ENABLE_USB */

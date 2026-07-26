@@ -38,14 +38,35 @@ static volatile bool s_started = false;
 #define BLE_GAMEPAD_ADV_INSTANCE 0
 #define BLE_GAMEPAD_ADV_SET_COUNT 1
 
-/* Raw advertising payload: flags, gamepad appearance (0x03C4), the HID service
- * UUID (0x1812), and the complete local name. */
+/* Raw advertising payload: flags, gamepad appearance (0x03C4) and the HID
+ * service UUID (0x1812). The complete local name is too long to also fit in the
+ * 31-byte legacy advertising PDU, so it is carried in the scan response below. */
 static uint8_t s_ext_adv_raw_data[] = {
     0x02, ESP_BLE_AD_TYPE_FLAG, 0x06,
     0x03, ESP_BLE_AD_TYPE_APPEARANCE, 0xC4, 0x03,
     0x03, ESP_BLE_AD_TYPE_16SRV_CMPL, 0x12, 0x18,
-    0x0E, ESP_BLE_AD_TYPE_NAME_CMPL, 'T', 'o', 'u', 'c', 'h', ' ', 'G', 'a', 'm', 'e', 'p', 'a', 'd',
 };
+
+/* Scan response payload built at runtime from GAMEPAD_HID_PRODUCT_NAME: the
+ * complete local name ("Xbox Wireless Controller"). Kept out of the advertising
+ * PDU because the name plus the flags/appearance/service fields do not all fit
+ * in the 31-byte legacy advertising limit. */
+static uint8_t s_ext_scan_rsp_data[31];
+static uint16_t s_ext_scan_rsp_len;
+
+static void ble_gamepad_build_scan_rsp_data(void)
+{
+    const char *name = GAMEPAD_HID_PRODUCT_NAME;
+    size_t name_len = strlen(name);
+    if (name_len > sizeof(s_ext_scan_rsp_data) - 2) {
+        name_len = sizeof(s_ext_scan_rsp_data) - 2;
+    }
+    /* AD structure: [length][type][data...]; length counts the type byte. */
+    s_ext_scan_rsp_data[0] = (uint8_t)(name_len + 1);
+    s_ext_scan_rsp_data[1] = ESP_BLE_AD_TYPE_NAME_CMPL;
+    memcpy(&s_ext_scan_rsp_data[2], name, name_len);
+    s_ext_scan_rsp_len = (uint16_t)(name_len + 2);
+}
 
 static esp_ble_gap_ext_adv_params_t s_ext_adv_params = {
     .type = ESP_BLE_GAP_SET_EXT_ADV_PROP_LEGACY_IND,
@@ -71,6 +92,8 @@ static esp_ble_gap_ext_adv_t s_ext_adv[BLE_GAMEPAD_ADV_SET_COUNT] = {
  * advertising configuration chain:
  *   set_params -> ESP_GAP_BLE_EXT_ADV_SET_PARAMS_COMPLETE_EVT
  *             -> config_ext_adv_data_raw -> ESP_GAP_BLE_EXT_ADV_DATA_SET_COMPLETE_EVT
+ *             -> config_ext_scan_rsp_data_raw
+ *                          -> ESP_GAP_BLE_EXT_SCAN_RSP_DATA_SET_COMPLETE_EVT
  *             -> ext_adv_start
  * Always starting from set_params guarantees the controller has an advertising
  * set registered for the instance before ext_adv_start is issued. Calling
@@ -106,13 +129,23 @@ static void ble_gamepad_gap_event(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_p
                      param->ext_adv_data_set.status);
             break;
         }
+        esp_ble_gap_config_ext_scan_rsp_data_raw(BLE_GAMEPAD_ADV_INSTANCE,
+                                                 s_ext_scan_rsp_len,
+                                                 s_ext_scan_rsp_data);
+        break;
+    case ESP_GAP_BLE_EXT_SCAN_RSP_DATA_SET_COMPLETE_EVT:
+        if (param->scan_rsp_set.status != ESP_BT_STATUS_SUCCESS) {
+            ESP_LOGE(TAG, "Ext scan rsp data set failed, status 0x%x",
+                     param->scan_rsp_set.status);
+            break;
+        }
         esp_ble_gap_ext_adv_start(BLE_GAMEPAD_ADV_SET_COUNT, s_ext_adv);
         break;
     case ESP_GAP_BLE_EXT_ADV_START_COMPLETE_EVT:
         if (param->ext_adv_start.status != ESP_BT_STATUS_SUCCESS) {
             ESP_LOGE(TAG, "Ext adv start failed, status 0x%x", param->ext_adv_start.status);
         } else {
-            ESP_LOGI(TAG, "Advertising as \"Touch Gamepad\"");
+            ESP_LOGI(TAG, "Advertising as \"" GAMEPAD_HID_PRODUCT_NAME "\"");
         }
         break;
     case ESP_GAP_BLE_SEC_REQ_EVT:
@@ -122,7 +155,21 @@ static void ble_gamepad_gap_event(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_p
         if (param->ble_security.auth_cmpl.success) {
             ESP_LOGI(TAG, "Bonding complete");
         } else {
-            ESP_LOGW(TAG, "Bonding failed, reason 0x%x", param->ble_security.auth_cmpl.fail_reason);
+            /*
+             * Pairing/encryption failed. This is almost always a stale or
+             * mismatched bond: the host still holds security keys from an
+             * earlier session while our copy no longer matches (or was already
+             * dropped by the controller on a previous failure). If we just
+             * re-advertise, the host reconnects and immediately re-attempts
+             * encryption with the same broken keys, which fails again -- the
+             * link then drops and reconnects roughly once a second in a tight
+             * loop. Remove our copy of the bond so the next connection performs
+             * a fresh pairing instead of retrying the doomed encryption, which
+             * breaks the loop.
+             */
+            ESP_LOGW(TAG, "Bonding failed (reason 0x%x); removing bond to enable fresh pairing on next connection",
+                     param->ble_security.auth_cmpl.fail_reason);
+            esp_ble_remove_bond_device(param->ble_security.auth_cmpl.bd_addr);
         }
         break;
     default:
@@ -136,7 +183,7 @@ static void ble_gamepad_hidd_event(void *handler_args, esp_event_base_t base, in
 
     switch (event) {
     case ESP_HIDD_START_EVENT:
-        esp_ble_gap_set_device_name("Touch Gamepad");
+        esp_ble_gap_set_device_name(GAMEPAD_HID_PRODUCT_NAME);
         ble_gamepad_start_advertising();
         break;
     case ESP_HIDD_CONNECT_EVENT:
@@ -145,7 +192,16 @@ static void ble_gamepad_hidd_event(void *handler_args, esp_event_base_t base, in
         break;
     case ESP_HIDD_DISCONNECT_EVENT:
         s_connected = false;
-        ESP_LOGI(TAG, "Host disconnected, advertising again");
+        if (event_data != NULL) {
+            /* Log the link-layer disconnect reason so a reconnect loop can be
+             * diagnosed (e.g. 0x3e connection-failed-to-establish, 0x05/0x3d
+             * authentication/MIC failures) instead of being silent. */
+            const esp_hidd_event_data_t *hidd = (const esp_hidd_event_data_t *)event_data;
+            ESP_LOGI(TAG, "Host disconnected (reason 0x%x), advertising again",
+                     (unsigned int)hidd->disconnect.reason);
+        } else {
+            ESP_LOGI(TAG, "Host disconnected, advertising again");
+        }
         ble_gamepad_start_advertising();
         break;
     default:
@@ -206,6 +262,7 @@ esp_err_t ble_gamepad_start(void)
     }
 
     ble_gamepad_configure_security();
+    ble_gamepad_build_scan_rsp_data();
 
     /*
      * Route Bluedroid GATTS events to the esp_hid device layer. Without this
@@ -226,11 +283,11 @@ esp_err_t ble_gamepad_start(void)
 
     static esp_hid_device_config_t hid_config;
     memset(&hid_config, 0, sizeof(hid_config));
-    hid_config.vendor_id = 0x303A;  /* Espressif */
-    hid_config.product_id = 0x4001;
-    hid_config.version = 0x0100;
-    hid_config.device_name = "Touch Gamepad";
-    hid_config.manufacturer_name = "touch-gamepad";
+    hid_config.vendor_id = GAMEPAD_HID_VENDOR_ID;
+    hid_config.product_id = GAMEPAD_HID_PRODUCT_ID;
+    hid_config.version = GAMEPAD_HID_VERSION;
+    hid_config.device_name = GAMEPAD_HID_PRODUCT_NAME;
+    hid_config.manufacturer_name = GAMEPAD_HID_MANUFACTURER_NAME;
     hid_config.serial_number = "0001";
     hid_config.report_maps = report_maps;
     hid_config.report_maps_len = 1;
@@ -277,7 +334,7 @@ void ble_gamepad_send(const gamepad_report_t *report)
         return;
     }
 
-    esp_hidd_dev_input_set(s_hid_dev, 0, 0, (uint8_t *)report, sizeof(*report));
+    esp_hidd_dev_input_set(s_hid_dev, 0, GAMEPAD_HID_INPUT_REPORT_ID, (uint8_t *)report, sizeof(*report));
 }
 
 static void ble_gamepad_remove_all_bonds(void)

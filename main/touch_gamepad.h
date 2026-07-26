@@ -12,6 +12,13 @@ extern "C" {
 #define TOUCH_GAMEPAD_TAP_BINDING_COUNT 8
 #define TOUCH_GAMEPAD_BUTTON_NAME_LENGTH 12
 
+/* Joystick sensitivity is an integer 1..5; higher values make the analog
+ * joystick react more strongly to the same finger movement. The default sits in
+ * the middle and preserves the original one-to-one scaling. */
+#define TOUCH_GAMEPAD_SENSITIVITY_MIN 1U
+#define TOUCH_GAMEPAD_SENSITIVITY_MAX 5U
+#define TOUCH_GAMEPAD_SENSITIVITY_DEFAULT 3U
+
 typedef enum {
     TOUCH_GAMEPAD_BOARD_GUITION4848S040 = 0,
     TOUCH_GAMEPAD_BOARD_WAVESHARE_35B,
@@ -85,6 +92,7 @@ typedef struct {
     touch_gamepad_theme_t theme;
     uint8_t tap_buttons[TOUCH_GAMEPAD_TAP_BINDING_COUNT];
     touch_gamepad_axis_binding_t joystick_slide;
+    uint8_t joystick_sensitivity; /* 1..5, higher reacts more strongly */
     bool disable_screen_updates;
     bool disable_two_finger;
     bool repair_requested;
@@ -153,6 +161,11 @@ const char *touch_gamepad_theme_name(touch_gamepad_theme_t theme);
  * support multi-touch and the user must not have disabled two-finger input. */
 bool touch_gamepad_two_finger_active(const touch_gamepad_config_t *config,
                                      const touch_gamepad_board_preset_t *preset);
+
+/* Percentage multiplier applied to the joystick axis magnitude for the given
+ * sensitivity level (1..5). 100 is the neutral one-to-one scaling; higher
+ * sensitivity returns a larger percentage so the axes react more strongly. */
+uint16_t touch_gamepad_sensitivity_scale_percent(uint8_t sensitivity);
 
 /* Number of assignable gamepad buttons and the label for a given button. */
 uint8_t touch_gamepad_button_count(void);

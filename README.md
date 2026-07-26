@@ -5,6 +5,10 @@ touchscreen gestures into gamepad input for a PC or console host. It renders a
 gesture surface with LVGL, reads a capacitive touch panel, and reports the
 resulting buttons and joystick axes over BLE HID or (on capable boards) USB HID.
 
+The firmware presents itself to the host as a Microsoft Xbox Wireless Controller
+(VID 0x045E, PID 0x0B13), so it is recognised and mapped like a standard Xbox
+gamepad. The BLE transport advertises as "Xbox Wireless Controller".
+
 ## Supported boards
 
 | Board | Display | Touch | Transports |
@@ -86,12 +90,17 @@ Main screen rows:
      (tap-zone highlights, joystick vector and status line) stops being redrawn
      so the picture stays static; gameplay and HID output are unaffected. The
      configuration menu still renders so the setting can be turned back on.
-4. Buttons and axes
+4. Joystick sensitivity
+   - Rotates through levels `1` to `5`. Tapping the right half of the row raises
+     the level and the left half lowers it (clamped, no wrap). Higher values make
+     the analog joystick react more strongly to the same finger movement; level
+     `3` is the neutral default.
+5. Buttons and axes
    - Opens the mapping sub-menu (see below).
-5. BLE pairing reset
+6. BLE pairing reset
    - Removes the current BLE bond and restarts advertising so a new host can
      pair. Only meaningful in BLE mode; the action runs immediately.
-6. Save / Cancel
+7. Save / Cancel
    - Save writes every edit to NVS and closes the menu. Cancel discards the
      edits and closes the menu.
 
@@ -121,10 +130,10 @@ Mapping sub-menu rows:
   and show their button assignments, the joystick surface with a central point
   and a live vector to the touch point, a status line, and the menu / mapping
   overlays.
-- `main/gamepad_hid.h` defines the shared HID report descriptor and report
-  struct used by both transports.
-- `main/gamepad_backend.c` caches the logical gamepad state and dispatches it to
-  the active transport.
+- `main/gamepad_hid.h` defines the shared Xbox Wireless Controller HID report
+  descriptor and input report struct used by both transports.
+- `main/gamepad_backend.c` caches the logical gamepad state and translates it
+  into the Xbox input report for the active transport.
 - `main/ble_gamepad.c` implements the BLE HID gamepad (Bluedroid + esp_hid).
 - `main/usb_gamepad.c` implements the USB HID gamepad (TinyUSB); it compiles to a
   stub on boards without USB.

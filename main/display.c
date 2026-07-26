@@ -263,6 +263,16 @@ static esp_err_t display_lvgl_init(void)
              */
             .full_refresh = false,
             .direct_mode = false,
+#if defined(BOARD_DISPLAY_ROTATE_CW90) && BOARD_DISPLAY_ROTATE_CW90
+            /*
+             * Software rotation. The RGB panel cannot rotate in hardware, so
+             * esp_lvgl_port rotates each flushed partial area on the CPU (there
+             * is no PPA on the ESP32-S3) into an extra rotation buffer before
+             * pushing it to the panel. This keeps the partial-update path above;
+             * only the dirty rectangle is rotated and transmitted per flush.
+             */
+            .sw_rotate = true,
+#endif
         },
     };
     const lvgl_port_display_rgb_cfg_t rgb_cfg = {
@@ -278,7 +288,23 @@ static esp_err_t display_lvgl_init(void)
     };
 
     s_display = lvgl_port_add_disp_rgb(&disp_cfg, &rgb_cfg);
-    return (s_display != NULL) ? ESP_OK : ESP_FAIL;
+    if (s_display == NULL) {
+        return ESP_FAIL;
+    }
+#if defined(BOARD_DISPLAY_ROTATE_CW90) && BOARD_DISPLAY_ROTATE_CW90
+    /*
+     * Rotate the whole screen 90 degrees clockwise (USB port at the top). The
+     * ST7701 RGB panel has no hardware rotation, so esp_lvgl_port performs the
+     * rotation in software: it rotates every flushed area with lv_draw_sw_rotate
+     * and redirects it to the rotated panel coordinates. LV_DISPLAY_ROTATION_270
+     * is the LVGL rotation whose area mapping turns the rendered content
+     * clockwise on this panel; the matching inverse touch transform lives in
+     * touchpad.c. sw_rotate is requested through disp_cfg.flags above so the port
+     * allocates the extra rotation buffer.
+     */
+    lv_display_set_rotation(s_display, LV_DISPLAY_ROTATION_270);
+#endif
+    return ESP_OK;
 }
 
 #elif defined(CONFIG_TOUCH_GAMEPAD_BOARD_WAVESHARE_35B)
