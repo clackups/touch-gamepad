@@ -25,6 +25,14 @@ esp_err_t ui_init(const touch_gamepad_config_t *config,
 void ui_set_theme(touch_gamepad_theme_t theme);
 
 /*
+ * Reposition the tap zones and joystick surface for the configured screen
+ * layout (config->layout). Call after ui_init() and whenever the layout changes
+ * (e.g. on a menu save).
+ */
+void ui_set_layout(const touch_gamepad_config_t *config,
+                   const touch_gamepad_board_preset_t *preset);
+
+/*
  * Enable or disable live gameplay screen updates. When disabled, the tap zone
  * highlights, joystick vector and status line stop being redrawn so the picture
  * stays static (gameplay/HID output is unaffected). The configuration menu is

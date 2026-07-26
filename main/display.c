@@ -307,6 +307,15 @@ static esp_err_t display_lvgl_init(void)
     return ESP_OK;
 }
 
+/*
+ * The Guition panel is square (480x480), so the "sides" layout uses the same
+ * orientation as every other layout and no runtime rotation is required.
+ */
+void display_set_layout_orientation(bool landscape)
+{
+    (void)landscape;
+}
+
 #elif defined(CONFIG_TOUCH_GAMEPAD_BOARD_WAVESHARE_35B)
 
 /*
@@ -341,6 +350,13 @@ static esp_err_t display_lvgl_init(void)
 static spi_device_handle_t s_spi = NULL;
 /* Per-row DMA scratch (internal RAM): one panel row, big-endian RGB565. */
 static uint8_t *s_row_buf = NULL;
+/*
+ * Logical orientation currently rendered by LVGL. false: native 320x480
+ * portrait (used by the "top" layout). true: 480x320 landscape (used by the
+ * "sides" layout) -- LVGL renders into a landscape frame and axs_flush_full()
+ * rotates it onto the physical portrait panel.
+ */
+static bool s_landscape = false;
 
 static inline void axs_cs_low(void)
 {
@@ -508,21 +524,40 @@ static void axs_flush_full(const uint16_t *fb)
 
     axs_cs_low();
     for (int row = 0; row < BOARD_LCD_V_RES; ++row) {
-        /*
-         * 180-degree rotation performed in software. The panel streams native
-         * rows sequentially from row 0 (RASET is ignored over QSPI) and its
-         * MADCTL rotation bits are unreliable, so the frame is flipped here:
-         * native row `row` is fed from LVGL row (V_RES-1-row) with the columns
-         * reversed. This turns the picture upside-down on the glass so it stays
-         * upright when the board is held with the USB port at the top.
-         */
-        const uint16_t *src = fb + (size_t)(BOARD_LCD_V_RES - 1 - row) * BOARD_LCD_H_RES;
         uint8_t *dst = s_row_buf;
-        for (int col = 0; col < BOARD_LCD_H_RES; ++col) {
-            uint16_t px = src[BOARD_LCD_H_RES - 1 - col];
-            /* LVGL renders little-endian RGB565; the panel expects MSB first. */
-            *dst++ = (uint8_t)(px >> 8);
-            *dst++ = (uint8_t)(px & 0xFF);
+        if (s_landscape) {
+            /*
+             * Landscape ("sides" layout). LVGL renders a 480x320 frame
+             * (fb width = V_RES, height = H_RES). The physical panel is streamed
+             * in its native portrait order (row = native ny, col = native nx),
+             * so each native pixel (nx, ny) is fed from the logical landscape
+             * pixel (lx = ny, ly = (H_RES-1) - nx). This is a 90-degree rotation;
+             * touchpad.c applies the exact inverse so a touch lands on the
+             * control drawn under the finger.
+             */
+            const int lx = row; /* row == native ny, 0..V_RES-1 -> landscape x */
+            for (int col = 0; col < BOARD_LCD_H_RES; ++col) {
+                const int ly = (BOARD_LCD_H_RES - 1) - col;
+                uint16_t px = fb[(size_t)ly * BOARD_LCD_V_RES + lx];
+                *dst++ = (uint8_t)(px >> 8);
+                *dst++ = (uint8_t)(px & 0xFF);
+            }
+        } else {
+            /*
+             * Portrait ("top" layout). 180-degree rotation performed in
+             * software: native row `row` is fed from LVGL row (V_RES-1-row) with
+             * the columns reversed, so the picture stays upright when the board
+             * is held with the USB port at the top. The panel streams native rows
+             * sequentially from row 0 (RASET is ignored over QSPI) and its MADCTL
+             * rotation bits are unreliable, hence the manual flip.
+             */
+            const uint16_t *src = fb + (size_t)(BOARD_LCD_V_RES - 1 - row) * BOARD_LCD_H_RES;
+            for (int col = 0; col < BOARD_LCD_H_RES; ++col) {
+                uint16_t px = src[BOARD_LCD_H_RES - 1 - col];
+                /* LVGL renders little-endian RGB565; the panel expects MSB first. */
+                *dst++ = (uint8_t)(px >> 8);
+                *dst++ = (uint8_t)(px & 0xFF);
+            }
         }
         if (row == 0) {
             axs_send_pixels_first(AXS_QSPI_MEMWR_RAMWR, s_row_buf, (size_t)BOARD_LCD_H_RES * 2);
@@ -637,6 +672,33 @@ static esp_err_t display_lvgl_init(void)
     lvgl_port_unlock();
 
     return (s_display != NULL) ? ESP_OK : ESP_FAIL;
+}
+
+/*
+ * Switch the LVGL logical frame between native portrait (320x480) and landscape
+ * (480x320). Both frames have the same pixel count, so the existing DIRECT-mode
+ * draw buffer is reused; axs_flush_full() reads s_landscape to pick the rotation
+ * that maps the logical frame onto the physical portrait panel. The whole screen
+ * is invalidated so LVGL repaints it in the new orientation.
+ */
+void display_set_layout_orientation(bool landscape)
+{
+    if (s_display == NULL) {
+        return;
+    }
+    if (!lvgl_port_lock(0)) {
+        return;
+    }
+    if (landscape != s_landscape) {
+        s_landscape = landscape;
+        if (landscape) {
+            lv_display_set_resolution(s_display, BOARD_LCD_V_RES, BOARD_LCD_H_RES);
+        } else {
+            lv_display_set_resolution(s_display, BOARD_LCD_H_RES, BOARD_LCD_V_RES);
+        }
+    }
+    lv_obj_invalidate(lv_screen_active());
+    lvgl_port_unlock();
 }
 
 #endif

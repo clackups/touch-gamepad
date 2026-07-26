@@ -21,6 +21,15 @@ extern "C" {
 esp_err_t touchpad_init(void);
 
 /*
+ * Select the touch coordinate frame for the active screen layout. When
+ * landscape is true the reported points are rotated into the 480x320 landscape
+ * frame used by the "sides" layout (matching display_set_layout_orientation);
+ * when false the native portrait frame is used. No-op on boards whose touch
+ * frame does not change per layout.
+ */
+void touchpad_set_orientation(bool landscape);
+
+/*
  * Read the currently pressed points. Returns the number of active touch points
  * (0..TOUCHPAD_MAX_POINTS) and fills points[] with their coordinates.
  */

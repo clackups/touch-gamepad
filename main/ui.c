@@ -68,7 +68,51 @@ static bool s_two_finger_enabled = true;
  * item height so each row is a comfortable one-finger touch target. */
 #define UI_MENU_ROW_HEIGHT 48
 
+/* Margin between a region's logical rectangle edge and the drawn widget, and the
+ * total size reduction (both edges) applied so adjacent regions do not overlap. */
+#define UI_REGION_MARGIN 2
+#define UI_REGION_INSET 4
+
 static ui_theme_colors_t s_colors;
+
+/* Position and size the tap zones and joystick surface for the configured
+ * layout. The child widgets of the joystick surface (center dot, marker, vector,
+ * status) use relative alignment and follow the surface automatically. */
+static void ui_apply_layout_locked(const touch_gamepad_config_t *config,
+                                   const touch_gamepad_board_preset_t *preset)
+{
+    touch_gamepad_layout_geometry_t geo;
+    uint16_t screen_w = 0;
+    uint16_t screen_h = 0;
+
+    touch_gamepad_compute_layout(preset, config->layout, &geo);
+    touch_gamepad_effective_screen_size(preset, config->layout, &screen_w, &screen_h);
+
+    /* Resize the screen (and, if it exists, the centered menu overlay) to the
+     * layout's effective frame so a portrait/landscape switch takes effect. */
+    lv_obj_set_size(s_screen, screen_w, screen_h);
+    if (s_menu_overlay != NULL) {
+        lv_obj_set_size(s_menu_overlay, screen_w - 20, screen_h - 20);
+        lv_obj_center(s_menu_overlay);
+    }
+
+    for (int i = 0; i < UI_TAP_ZONE_COUNT; ++i) {
+        lv_obj_set_size(s_zones[i],
+                        geo.zones[i].w - UI_REGION_INSET,
+                        geo.zones[i].h - UI_REGION_INSET);
+        lv_obj_set_pos(s_zones[i],
+                       geo.zones[i].x + UI_REGION_MARGIN,
+                       geo.zones[i].y + UI_REGION_MARGIN);
+    }
+
+    lv_obj_set_size(s_slide_area,
+                    geo.joystick.w - UI_REGION_INSET,
+                    geo.joystick.h - UI_REGION_INSET);
+    lv_obj_set_pos(s_slide_area,
+                   geo.joystick.x + UI_REGION_MARGIN,
+                   geo.joystick.y + UI_REGION_MARGIN);
+}
+
 
 static ui_theme_colors_t ui_theme_lookup(touch_gamepad_theme_t theme)
 {
@@ -157,22 +201,17 @@ esp_err_t ui_init(const touch_gamepad_config_t *config,
 
     s_screen = lv_obj_create(NULL);
     lv_obj_remove_style_all(s_screen);
-    lv_obj_set_size(s_screen, preset->screen_width, preset->screen_height);
+    {
+        uint16_t screen_w = 0;
+        uint16_t screen_h = 0;
+        touch_gamepad_effective_screen_size(preset, config->layout, &screen_w, &screen_h);
+        lv_obj_set_size(s_screen, screen_w, screen_h);
+    }
     lv_obj_clear_flag(s_screen, LV_OBJ_FLAG_SCROLLABLE);
 
-    const int32_t width = preset->screen_width;
-    const int32_t tap_height = touch_gamepad_tap_area_height(preset);
-    const int32_t joystick_height = preset->screen_height - tap_height;
-    const int32_t cell_w = width / 2;
-    const int32_t cell_h = tap_height / 2;
-
     for (int i = 0; i < UI_TAP_ZONE_COUNT; ++i) {
-        const int32_t row = i / 2;
-        const int32_t col = i % 2;
         s_zones[i] = lv_obj_create(s_screen);
         lv_obj_remove_style_all(s_zones[i]);
-        lv_obj_set_size(s_zones[i], cell_w - 4, cell_h - 4);
-        lv_obj_set_pos(s_zones[i], col * cell_w + 2, row * cell_h + 2);
         lv_obj_set_style_border_width(s_zones[i], 2, 0);
         lv_obj_set_style_radius(s_zones[i], 8, 0);
         lv_obj_clear_flag(s_zones[i], LV_OBJ_FLAG_SCROLLABLE);
@@ -189,11 +228,12 @@ esp_err_t ui_init(const touch_gamepad_config_t *config,
 
     s_slide_area = lv_obj_create(s_screen);
     lv_obj_remove_style_all(s_slide_area);
-    lv_obj_set_size(s_slide_area, width - 4, joystick_height - 4);
-    lv_obj_set_pos(s_slide_area, 2, tap_height + 2);
     lv_obj_set_style_border_width(s_slide_area, 2, 0);
     lv_obj_set_style_radius(s_slide_area, 8, 0);
     lv_obj_clear_flag(s_slide_area, LV_OBJ_FLAG_SCROLLABLE);
+
+    /* Size and position the tap zones and joystick surface for the layout. */
+    ui_apply_layout_locked(config, preset);
 
     /*
      * The bottom two thirds act as an analog joystick. Draw the vector from the
@@ -238,6 +278,16 @@ void ui_set_theme(touch_gamepad_theme_t theme)
     }
     s_colors = ui_theme_lookup(theme);
     ui_apply_theme_locked();
+    display_unlock();
+}
+
+void ui_set_layout(const touch_gamepad_config_t *config,
+                   const touch_gamepad_board_preset_t *preset)
+{
+    if (!display_lock(-1)) {
+        return;
+    }
+    ui_apply_layout_locked(config, preset);
     display_unlock();
 }
 
@@ -344,11 +394,15 @@ void ui_hide_joystick(void)
     display_unlock();
 }
 
-static void ui_menu_create_overlay_locked(const touch_gamepad_board_preset_t *preset)
+static void ui_menu_create_overlay_locked(void)
 {
     s_menu_overlay = lv_obj_create(s_screen);
     lv_obj_remove_style_all(s_menu_overlay);
-    lv_obj_set_size(s_menu_overlay, preset->screen_width - 20, preset->screen_height - 20);
+    /* Size to the current (possibly landscape) screen frame, not the raw panel
+     * resolution, so the centered overlay fits both orientations. */
+    lv_obj_set_size(s_menu_overlay,
+                    lv_obj_get_width(s_screen) - 20,
+                    lv_obj_get_height(s_screen) - 20);
     lv_obj_center(s_menu_overlay);
     lv_obj_set_style_border_width(s_menu_overlay, 3, 0);
     lv_obj_set_style_radius(s_menu_overlay, 12, 0);
@@ -386,7 +440,7 @@ void ui_show_menu(const touch_gamepad_menu_state_t *menu,
     touch_gamepad_menu_build_view(menu, config, preset, &view);
 
     if (s_menu_overlay == NULL) {
-        ui_menu_create_overlay_locked(preset);
+        ui_menu_create_overlay_locked();
     }
 
     lv_obj_set_style_bg_color(s_menu_overlay, s_colors.background, 0);

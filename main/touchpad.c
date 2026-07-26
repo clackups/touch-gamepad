@@ -34,6 +34,19 @@ static const char *TAG = "touchpad";
 
 static esp_lcd_touch_handle_t s_touch = NULL;
 
+/*
+ * Touch coordinate frame for the active layout. false: native portrait; true:
+ * 480x320 landscape (the "sides" layout on boards that render it landscape).
+ * Only the Waveshare read path rotates on it; the square Guition panel never
+ * changes orientation.
+ */
+static bool s_touch_landscape = false;
+
+void touchpad_set_orientation(bool landscape)
+{
+    s_touch_landscape = landscape;
+}
+
 static esp_err_t touchpad_get_bus(i2c_master_bus_handle_t *out_bus)
 {
     /*
@@ -225,9 +238,21 @@ uint8_t touchpad_read(touch_gamepad_point_t points[TOUCHPAD_MAX_POINTS])
             break;
         }
 
-        touchpad_axs_orient(&x, &y);
-        points[count].x = (int16_t)x;
-        points[count].y = (int16_t)y;
+        if (s_touch_landscape) {
+            /*
+             * Landscape ("sides" layout). The controller reports coordinates in
+             * the native portrait frame (x: 0..H_RES-1, y: 0..V_RES-1). Rotate
+             * them into the 480x320 landscape frame LVGL renders: logical
+             * x = native y, logical y = (H_RES-1) - native x. This is the exact
+             * inverse of the display rotation in axs_flush_full().
+             */
+            points[count].x = (int16_t)y;
+            points[count].y = (int16_t)((BOARD_LCD_H_RES - 1) - x);
+        } else {
+            touchpad_axs_orient(&x, &y);
+            points[count].x = (int16_t)x;
+            points[count].y = (int16_t)y;
+        }
         count++;
     }
 

@@ -7,6 +7,8 @@
  */
 #pragma once
 
+#include <stdbool.h>
+
 #include "esp_err.h"
 #include "esp_lcd_types.h"
 #include "lvgl.h"
@@ -27,6 +29,15 @@ bool display_lock(int timeout_ms);
 
 /* Release the LVGL port mutex. */
 void display_unlock(void);
+
+/*
+ * Select the panel orientation for the active screen layout. When landscape is
+ * true the logical frame is rotated so the panel's long edge is horizontal
+ * (used by the "4 buttons on the sides" layout); when false the native frame is
+ * used. This is a no-op on boards whose panel orientation does not change per
+ * layout (e.g. the square Guition panel).
+ */
+void display_set_layout_orientation(bool landscape);
 
 #ifdef __cplusplus
 }
