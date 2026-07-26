@@ -7,7 +7,9 @@ resulting buttons and joystick axes over BLE HID or (on capable boards) USB HID.
 
 The firmware presents itself to the host as a Microsoft Xbox Wireless Controller
 (VID 0x045E, PID 0x0B13), so it is recognised and mapped like a standard Xbox
-gamepad. The BLE transport advertises as "Xbox Wireless Controller".
+gamepad. The BLE transport advertises as "Xbox Wireless Controller XXXX", where
+XXXX is the last two octets of the Bluetooth MAC address as a 4-digit hex
+number, so several gamepads in radio range can be told apart.
 
 ## Supported boards
 
