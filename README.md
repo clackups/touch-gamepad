@@ -20,20 +20,23 @@ number, so several gamepads in radio range can be told apart.
 | ----- | ------- | ----- | ---------- |
 | Guition ESP32-S3-4848S040 | 480x480 ST7701 RGB | GT911 | BLE only |
 | Waveshare ESP32-S3-Touch-LCD-3.5B (untested) | 320x480 AXS15231B QSPI (portrait) | AXS15231B | BLE or USB |
+| Waveshare ESP32-S3-Touch-LCD-7 (untested) | 800x480 plain RGB (landscape) | GT911 | BLE or USB |
 
-> **Warning: the Waveshare ESP32-S3-Touch-LCD-3.5B support is untested on real
-> hardware.** Its pin map, panel and touch bring-up (AXS15231B display and touch,
-> AXP2101 PMIC, TCA9554 I/O expander) and transports come from the vendor board
-> support package and have not been confirmed on a device. Treat this board as
+> **Warning: the Waveshare ESP32-S3-Touch-LCD-3.5B and ESP32-S3-Touch-LCD-7
+> support is untested on real hardware.** Their pin maps, panel and touch
+> bring-up (AXS15231B display and touch with an AXP2101 PMIC and a TCA9554 I/O
+> expander on the 3.5B; a plain RGB panel and GT911 touch with a CH422G I/O
+> expander on the LCD-7) and transports come from the vendor board support
+> packages and have not been confirmed on a device. Treat both boards as
 > experimental. The Guition ESP32-S3-4848S040 is the supported, working target.
 
 The Guition ESP32-S3-4848S040 does not expose a USB device port, so it acts only
-as a BLE gamepad. The Waveshare ESP32-S3-Touch-LCD-3.5B is intended to act as
-either a BLE or a USB gamepad, with the active transport chosen from the
-configuration menu and persisted across reboots, but see the warning above about
-its untested state.
+as a BLE gamepad. The Waveshare ESP32-S3-Touch-LCD-3.5B and ESP32-S3-Touch-LCD-7
+are intended to act as either a BLE or a USB gamepad, with the active transport
+chosen from the configuration menu and persisted across reboots, but see the
+warning above about their untested state.
 
-Reference material for the two boards:
+Reference material for the three boards:
 
 - Guition ESP32-S3-4848S040
   - https://www.guition.com/esp32-display-module/4-inch-esp32s3-display-module
@@ -42,6 +45,9 @@ Reference material for the two boards:
 - Waveshare ESP32-S3-Touch-LCD-3.5B
   - https://www.waveshare.com/esp32-s3-touch-lcd-3.5b.htm
   - https://www.waveshare.com/wiki/ESP32-S3-Touch-LCD-3.5B
+- Waveshare ESP32-S3-Touch-LCD-7
+  - https://docs.waveshare.com/ESP32-S3-Touch-LCD-7
+  - https://github.com/waveshareteam/ESP32-S3-Touch-LCD-7
 
 ## Gesture model
 
@@ -55,8 +61,11 @@ depend on the selected **screen layout** (see the configuration menu):
   column, which takes 70% of the screen width (the two side columns share the
   remaining 30%). On the Waveshare 3.5B this layout is drawn in landscape (the
   panel's long edge becomes horizontal); the display and touch are rotated 90
-  degrees to match. The square Guition panel keeps its native orientation. The
-  `4 buttons on top` layout is always drawn in portrait.
+  degrees to match. The square Guition panel and the landscape Waveshare LCD-7
+  panel both keep their native orientation instead. The `4 buttons on top`
+  layout is always drawn in portrait, except on the Waveshare LCD-7, whose
+  panel is natively landscape: there it is drawn in that same native
+  orientation rather than being rotated to portrait.
 
 - Tap zones
   - Touching a zone presses the gamepad button bound to that zone and lifting the
@@ -96,8 +105,8 @@ made on a working copy and only written to NVS when you tap **Save**; **Cancel**
 Main screen rows:
 
 1. Transport (BLE/USB)
-   - The Waveshare 3.5B rotates between BLE and USB; the transport is restarted
-     when the edits are saved.
+   - The Waveshare 3.5B and LCD-7 rotate between BLE and USB; the transport is
+     restarted when the edits are saved.
    - Guition stays locked to BLE because the board has no USB device port.
 2. Color theme
    - Rotates between blue-on-black and green-on-black. The change is previewed
@@ -148,9 +157,15 @@ Mapping sub-menu rows:
   configuration.
 - `main/boards.h` centralizes the per-board display and touch pin assignments.
 - `main/display.c` brings up the panel and the LVGL port: an ST7701 RGB panel on
-  the Guition, or an AXS15231B QSPI panel (portrait) on the Waveshare 3.5B.
-- `main/touchpad.c` wraps the touch controller (GT911 on the Guition, AXS15231B
-  on the Waveshare 3.5B) and returns up to two touch points.
+  the Guition, a plain (command-less) RGB panel on the Waveshare LCD-7, or an
+  AXS15231B QSPI panel (portrait) on the Waveshare 3.5B.
+- `main/touchpad.c` wraps the touch controller (GT911 on the Guition and the
+  Waveshare LCD-7, AXS15231B on the Waveshare 3.5B) and returns up to two touch
+  points.
+- `main/waveshare_board.c` brings up the I2C-driven power/reset devices on the
+  Waveshare boards: the AXP2101 PMIC and TCA9554 I/O expander on the 3.5B, or
+  the CH422G I/O expander (backlight and GT911 touch reset) on the LCD-7. No-op
+  on the Guition, which has neither.
 - `main/ui.c` builds the LVGL screen: the tap zones that light up while pressed
   and show their button assignments, the joystick surface with a central point
   and a live vector to the touch point, a status line, and the menu / mapping
@@ -181,8 +196,14 @@ idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.guition" set
 idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.waveshare35b" set-target esp32s3 build
 ```
 
-CMake presets are also provided (`guition` and `waveshare35b`) that layer the
-shared `sdkconfig.defaults` with the matching board overlay.
+### Waveshare LCD-7 preset (BLE or USB)
+
+```sh
+idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.waveshare7" set-target esp32s3 build
+```
+
+CMake presets are also provided (`guition`, `waveshare35b` and `waveshare7`)
+that layer the shared `sdkconfig.defaults` with the matching board overlay.
 
 ## Hardware pin mapping
 
@@ -195,6 +216,20 @@ controller); `waveshare_board_bringup()` powers the display rails through the
 AXP2101 and releases the panel reset through the TCA9554 before the display and
 touch controllers are initialized. The panel is driven over QSPI and used in its
 native 320x480 portrait orientation.
+
+The Waveshare ESP32-S3-Touch-LCD-7 pins and timing come from the official
+Waveshare ESP-IDF example (`waveshare_rgb_lcd_port.c`/`.h` in the
+waveshareteam/ESP32-S3-Touch-LCD-7 GitHub repository). Unlike the other two
+panels this one has no command interface at all: it is a plain RGB TFT cell
+driven purely by the RGB timing signals, so `display.c` talks to it with the
+bare `esp_lcd_rgb_panel` driver and sends no vendor init sequence. The board
+carries a CH422G I/O expander on the touch I2C bus (SDA/SCL shared with the
+GT911 touch controller); `waveshare_board_bringup()` resets the GT911 through a
+combination of a real GPIO and the CH422G's EXIO1 line, and `display.c` enables
+the backlight through the CH422G's EXIO2 line once the panel and touch are up.
+The panel is used in its native 800x480 landscape orientation for every screen
+layout (no software rotation), unlike the 3.5B's portrait panel which rotates
+the "sides" layout in software.
 
 ## Persistence
 
@@ -218,11 +253,11 @@ only. This applies to C, header, CMake, Kconfig, YAML, JSON, and Markdown files.
 This firmware targets physical ESP32-S3 hardware and the ESP-IDF 6.x build
 system with the managed components above; it is intended to be built and flashed
 with the commands in the Building section. Because the panel and touch pin maps
-(especially for the Waveshare board) come from vendor references, confirm them on
-the target hardware before relying on a build.
+(especially for the Waveshare boards) come from vendor references, confirm them
+on the target hardware before relying on a build.
 
 The Guition ESP32-S3-4848S040 preset is the validated target. The Waveshare
-ESP32-S3-Touch-LCD-3.5B preset is **untested on hardware**: its panel and touch
-bring-up, PMIC and I/O expander sequence, touch orientation and transports come
-from vendor references and have not been confirmed on a device, so they should be
-considered experimental.
+ESP32-S3-Touch-LCD-3.5B and ESP32-S3-Touch-LCD-7 presets are **untested on
+hardware**: their panel and touch bring-up, expander sequences, touch
+orientation and transports come from vendor references and have not been
+confirmed on a device, so they should be considered experimental.

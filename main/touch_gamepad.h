@@ -22,6 +22,7 @@ extern "C" {
 typedef enum {
     TOUCH_GAMEPAD_BOARD_GUITION4848S040 = 0,
     TOUCH_GAMEPAD_BOARD_WAVESHARE_35B,
+    TOUCH_GAMEPAD_BOARD_WAVESHARE_7,
 } touch_gamepad_board_t;
 
 typedef enum {

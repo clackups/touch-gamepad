@@ -1,0 +1,13 @@
+# Waveshare ESP32-S3-Touch-LCD-7 overlay (BLE or USB).
+CONFIG_TOUCH_GAMEPAD_BOARD_WAVESHARE_7=y
+
+# 800x480 plain RGB panel driven in its native landscape orientation.
+CONFIG_TOUCH_GAMEPAD_SCREEN_WIDTH=800
+CONFIG_TOUCH_GAMEPAD_SCREEN_HEIGHT=480
+
+# Default to BLE; USB is also available and selectable from the menu.
+CONFIG_TOUCH_GAMEPAD_DEFAULT_TRANSPORT_BLE=y
+
+# TinyUSB HID interface for the USB gamepad backend.
+CONFIG_TOUCH_GAMEPAD_ENABLE_USB=y
+CONFIG_TINYUSB_HID_COUNT=1

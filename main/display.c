@@ -1,10 +1,14 @@
 /*
  * Display bring-up and LVGL port integration.
  *
- * Two panel families are supported, selected by the board preset:
+ * Three panel families are supported, selected by the board preset:
  *   - Guition ESP32-S3-4848S040: ST7701 480x480 RGB panel. The controller is
  *     initialized over a 3-wire SPI bus while pixel data travels over the 16-bit
  *     RGB parallel bus.
+ *   - Waveshare ESP32-S3-Touch-LCD-7: plain 800x480 RGB panel with no command
+ *     interface at all -- pixel data travels over the same kind of 16-bit RGB
+ *     parallel bus as the Guition panel, but there is no vendor init sequence to
+ *     send, so it is driven with the bare esp_lcd_rgb_panel API.
  *   - Waveshare ESP32-S3-Touch-LCD-3.5B: AXS15231B 320x480 panel driven over a
  *     quad SPI (QSPI) bus in portrait orientation.
  *
@@ -22,11 +26,14 @@
 #include "esp_lvgl_port.h"
 
 #include "boards.h"
+#include "waveshare_board.h"
 
 #if defined(CONFIG_TOUCH_GAMEPAD_BOARD_GUITION4848S040)
 #include "esp_lcd_panel_io_additions.h"
 #include "esp_lcd_panel_rgb.h"
 #include "esp_lcd_st7701.h"
+#elif defined(CONFIG_TOUCH_GAMEPAD_BOARD_WAVESHARE_7)
+#include "esp_lcd_panel_rgb.h"
 #elif defined(CONFIG_TOUCH_GAMEPAD_BOARD_WAVESHARE_35B)
 #include <string.h>
 
@@ -38,7 +45,7 @@
 
 static const char *TAG = "display";
 
-#if defined(CONFIG_TOUCH_GAMEPAD_BOARD_GUITION4848S040)
+#if defined(CONFIG_TOUCH_GAMEPAD_BOARD_GUITION4848S040) || defined(CONFIG_TOUCH_GAMEPAD_BOARD_WAVESHARE_7)
 static esp_lcd_panel_handle_t s_panel = NULL;
 #endif
 static lv_display_t *s_display = NULL;
@@ -63,10 +70,13 @@ static esp_err_t display_backlight_on(void)
     ESP_RETURN_ON_ERROR(gpio_config(&bl_cfg), TAG, "backlight gpio");
     ESP_RETURN_ON_ERROR(gpio_set_level(BOARD_LCD_BL_GPIO, BOARD_LCD_BL_ON_LEVEL), TAG, "backlight level");
 #endif
+    /* No-op on boards where the backlight is a plain GPIO (BOARD_LCD_BL_GPIO
+     * above); on the Waveshare LCD-7 it drives the CH422G output register. */
+    ESP_RETURN_ON_ERROR(waveshare_board_backlight_on(), TAG, "backlight expander");
     return ESP_OK;
 }
 
-#if defined(CONFIG_TOUCH_GAMEPAD_BOARD_GUITION4848S040)
+#if defined(CONFIG_TOUCH_GAMEPAD_BOARD_GUITION4848S040) || defined(CONFIG_TOUCH_GAMEPAD_BOARD_WAVESHARE_7)
 
 /*
  * Height (in scan lines) of the internal SRAM bounce buffer used by the RGB
@@ -75,7 +85,8 @@ static esp_err_t display_backlight_on(void)
  * panel shows random colorful parallel lines instead of the framebuffer. A
  * small bounce buffer (a handful of lines) is copied from PSRAM in an ISR and
  * fed to the panel from fast internal RAM, which removes the artifacts. Ten
- * lines evenly divide the 480-line panel and fit comfortably in internal RAM.
+ * lines is a small fraction of either panel's height and fits comfortably in
+ * internal RAM.
  */
 #define BOARD_LCD_BOUNCE_BUFFER_LINES 10
 
@@ -91,6 +102,8 @@ static const esp_lcd_rgb_timing_t s_panel_timing = {
     .vsync_front_porch = BOARD_LCD_VSYNC_FRONT_PORCH,
     .flags.pclk_active_neg = BOARD_LCD_PCLK_ACTIVE_NEG,
 };
+
+#if defined(CONFIG_TOUCH_GAMEPAD_BOARD_GUITION4848S040)
 
 /*
  * Vendor-specific ST7701 initialization sequence for the Guition
@@ -223,6 +236,43 @@ static esp_err_t display_panel_init(void)
     return ESP_OK;
 }
 
+#else /* CONFIG_TOUCH_GAMEPAD_BOARD_WAVESHARE_7 */
+
+/*
+ * The Waveshare ESP32-S3-Touch-LCD-7 panel has no command interface: it is a
+ * plain RGB cell driven purely by the timing signals above, so there is no
+ * vendor init sequence and no 3-wire SPI IO to set up -- just the bare
+ * esp_lcd_rgb_panel driver, matching the official Waveshare ESP-IDF example
+ * (waveshare_esp32_s3_rgb_lcd_init() in waveshareteam/ESP32-S3-Touch-LCD-7).
+ */
+static esp_err_t display_panel_init(void)
+{
+    const int data_gpios[] = BOARD_LCD_DATA_GPIOS;
+    esp_lcd_rgb_panel_config_t rgb_config = {
+        .clk_src = LCD_CLK_SRC_DEFAULT,
+        .dma_burst_size = 64,
+        .data_width = 16,
+        .de_gpio_num = BOARD_LCD_DE_GPIO,
+        .pclk_gpio_num = BOARD_LCD_PCLK_GPIO,
+        .vsync_gpio_num = BOARD_LCD_VSYNC_GPIO,
+        .hsync_gpio_num = BOARD_LCD_HSYNC_GPIO,
+        .disp_gpio_num = BOARD_LCD_DISP_GPIO,
+        .num_fbs = 1,
+        .bounce_buffer_size_px = BOARD_LCD_H_RES * BOARD_LCD_BOUNCE_BUFFER_LINES,
+        .timings = s_panel_timing,
+        .flags.fb_in_psram = 1,
+    };
+    for (size_t i = 0; i < sizeof(data_gpios) / sizeof(data_gpios[0]); ++i) {
+        rgb_config.data_gpio_nums[i] = data_gpios[i];
+    }
+
+    ESP_RETURN_ON_ERROR(esp_lcd_new_rgb_panel(&rgb_config, &s_panel), TAG, "rgb panel");
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_init(s_panel), TAG, "panel init");
+    return ESP_OK;
+}
+
+#endif /* board-specific display_panel_init */
+
 static esp_err_t display_lvgl_init(void)
 {
     const lvgl_port_cfg_t port_cfg = ESP_LVGL_PORT_INIT_CONFIG();
@@ -308,8 +358,11 @@ static esp_err_t display_lvgl_init(void)
 }
 
 /*
- * The Guition panel is square (480x480), so the "sides" layout uses the same
- * orientation as every other layout and no runtime rotation is required.
+ * No runtime rotation on either board built from this branch: the Guition
+ * panel is square (480x480), so the "sides" layout uses the same orientation as
+ * every other layout; the Waveshare LCD-7 panel is landscape (800x480) and its
+ * preset keeps every layout in that native orientation instead (see
+ * sides_layout_landscape in touch_gamepad.c).
  */
 void display_set_layout_orientation(bool landscape)
 {

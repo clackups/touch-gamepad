@@ -2,7 +2,10 @@
  * Capacitive touch controller driver wrapper.
  *
  * Two controllers are supported, selected by the board preset:
- *   - Guition ESP32-S3-4848S040: GT911 (esp_lcd_touch_gt911).
+ *   - Guition ESP32-S3-4848S040 and Waveshare ESP32-S3-Touch-LCD-7: GT911
+ *     (esp_lcd_touch_gt911). On the LCD-7 the GT911 is reset by
+ *     waveshare_board_bringup() before touchpad_init() runs (see
+ *     waveshare_board.c); the esp_lcd_touch reset/interrupt lines are unused.
  *   - Waveshare ESP32-S3-Touch-LCD-3.5B: AXS15231B (esp_lcd_touch driver bundled
  *     with esp_lcd_axs15231b).
  *
@@ -21,7 +24,7 @@
 #include "boards.h"
 #include "waveshare_board.h"
 
-#if defined(CONFIG_TOUCH_GAMEPAD_BOARD_GUITION4848S040)
+#if defined(CONFIG_TOUCH_GAMEPAD_BOARD_GUITION4848S040) || defined(CONFIG_TOUCH_GAMEPAD_BOARD_WAVESHARE_7)
 #include "esp_lcd_touch_gt911.h"
 #elif defined(CONFIG_TOUCH_GAMEPAD_BOARD_WAVESHARE_35B)
 #include "esp_lcd_axs15231b.h"
@@ -72,7 +75,7 @@ static esp_err_t touchpad_get_bus(i2c_master_bus_handle_t *out_bus)
     return ESP_OK;
 }
 
-#if defined(CONFIG_TOUCH_GAMEPAD_BOARD_GUITION4848S040)
+#if defined(CONFIG_TOUCH_GAMEPAD_BOARD_GUITION4848S040) || defined(CONFIG_TOUCH_GAMEPAD_BOARD_WAVESHARE_7)
 
 esp_err_t touchpad_init(void)
 {
