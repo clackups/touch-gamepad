@@ -76,6 +76,18 @@ static const touch_gamepad_board_preset_t s_guition_preset = {
      * layout keeps the native orientation. */
     .sides_layout_landscape = false,
 };
+#elif CONFIG_TOUCH_GAMEPAD_BOARD_WAVESHARE_7
+static const touch_gamepad_board_preset_t s_waveshare7_preset = {
+    .board_name = "Waveshare ESP32-S3-Touch-LCD-7",
+    .supports_usb = true,
+    .supports_multitouch = true,
+    .screen_width = CONFIG_TOUCH_GAMEPAD_SCREEN_WIDTH,
+    .screen_height = CONFIG_TOUCH_GAMEPAD_SCREEN_HEIGHT,
+    .default_transport = TOUCH_GAMEPAD_TRANSPORT_BLE,
+    /* 800x480 landscape panel with no hardware rotation: both layouts keep the
+     * native orientation, like the square Guition panel. */
+    .sides_layout_landscape = false,
+};
 #else
 static const touch_gamepad_board_preset_t s_waveshare_preset = {
     .board_name = "Waveshare ESP32-S3-Touch-LCD-3.5B",
@@ -322,6 +334,8 @@ const touch_gamepad_board_preset_t *touch_gamepad_get_board_preset(void)
 {
 #if CONFIG_TOUCH_GAMEPAD_BOARD_GUITION4848S040
     return &s_guition_preset;
+#elif CONFIG_TOUCH_GAMEPAD_BOARD_WAVESHARE_7
+    return &s_waveshare7_preset;
 #else
     return &s_waveshare_preset;
 #endif

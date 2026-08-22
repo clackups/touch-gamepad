@@ -18,6 +18,15 @@
                 "SDKCONFIG_DEFAULTS": "sdkconfig.defaults;sdkconfig.defaults.waveshare35b",
                 "SDKCONFIG": "./build/waveshare35b/sdkconfig"
             }
+        },
+        {
+            "name": "waveshare7",
+            "binaryDir": "build/waveshare7",
+            "displayName": "Waveshare LCD-7 800x480",
+            "cacheVariables": {
+                "SDKCONFIG_DEFAULTS": "sdkconfig.defaults;sdkconfig.defaults.waveshare7",
+                "SDKCONFIG": "./build/waveshare7/sdkconfig"
+            }
         }
     ]
 }

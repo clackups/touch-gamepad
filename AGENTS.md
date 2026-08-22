@@ -13,6 +13,10 @@ emulate a BLE or USB gamepad.
   AXS15231B panel driven over QSPI in portrait orientation, with an AXS15231B
   touch controller, an AXP2101 PMIC and a TCA9554 I/O expander on the shared
   touch I2C bus.
+- Waveshare ESP32-S3-Touch-LCD-7: BLE or USB (untested on hardware). 800x480
+  plain RGB panel (no command interface) driven in its native landscape
+  orientation, with a GT911 touch controller and a CH422G I/O expander on the
+  shared touch I2C bus gating the backlight and the touch reset line.
 
 ## Source layout
 
@@ -21,9 +25,12 @@ emulate a BLE or USB gamepad.
   menu state machine, and NVS-backed configuration.
 - `main/boards.h`: per-board display and touch pin assignments.
 - `main/display.c` / `main/display.h`: panel and LVGL port bring-up (ST7701 RGB
-  on Guition, AXS15231B QSPI on Waveshare 3.5B).
+  on Guition, plain RGB on Waveshare LCD-7, AXS15231B QSPI on Waveshare 3.5B).
 - `main/touchpad.c` / `main/touchpad.h`: touch controller wrapper (GT911 on
-  Guition, AXS15231B on Waveshare 3.5B).
+  Guition and Waveshare LCD-7, AXS15231B on Waveshare 3.5B).
+- `main/waveshare_board.c` / `main/waveshare_board.h`: I2C bring-up for the
+  Waveshare boards' on-board expanders/PMIC (AXP2101 + TCA9554 on the 3.5B,
+  CH422G on the LCD-7); a no-op on Guition.
 - `main/ui.c` / `main/ui.h`: LVGL tap zones, slide surface, menu and mapping UI.
 - `main/gamepad_hid.h`: shared HID report descriptor and report struct.
 - `main/gamepad_backend.c` / `main/gamepad_backend.h`: transport dispatcher.
@@ -43,7 +50,9 @@ emulate a BLE or USB gamepad.
   width/height swap the panel axes and display.c / touchpad.c rotate the panel
   and touch 90 degrees at runtime (display_set_layout_orientation() /
   touchpad_set_orientation()), while the "top" layout stays portrait. The square
-  Guition panel keeps its native orientation for every layout. Zone/joystick
+  Guition panel and the landscape Waveshare LCD-7 panel both keep their native
+  orientation for every layout instead (sides_layout_landscape stays false).
+  Zone/joystick
   geometry is resolved centrally by touch_gamepad_compute_layout()/
   touch_gamepad_layout_hit() (using touch_gamepad_effective_screen_size() for the
   landscape swap) so the gesture code and the UI agree.
@@ -71,7 +80,7 @@ emulate a BLE or USB gamepad.
   screen so every row remains reachable.
 - Store runtime configuration in NVS so gesture mappings and theme changes
   survive a reboot.
-- The two boards use different display and touch controllers (see the board
+- The three boards use different display and touch controllers (see the board
   presets above); keep the shared HID report descriptor identical across the BLE
   and USB transports regardless of board.
 - Only compile the USB backend when the board exposes a USB device port

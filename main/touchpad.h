@@ -1,5 +1,6 @@
 /*
- * Capacitive touch input (GT911 on Guition, AXS15231B on Waveshare 3.5B).
+ * Capacitive touch input (GT911 on Guition and Waveshare LCD-7, AXS15231B on
+ * Waveshare 3.5B).
  *
  * ASCII only. See AGENTS.md.
  */
